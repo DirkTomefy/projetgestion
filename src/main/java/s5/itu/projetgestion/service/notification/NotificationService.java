@@ -1,5 +1,6 @@
 package s5.itu.projetgestion.service.notification;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,12 +47,17 @@ public class NotificationService {
     private static final int LIEN_MAX = 500;
     private static final int LIMITE_MAX = 100;
 
+    public static final String MODULE_APPRO = "APPROVISIONNEMENT";
+
     private final NotificationRepository notificationRepo;
     private final UserRepository userRepo;
+    private final ObjectProvider<EmailApproService> emailAppro;
 
-    public NotificationService(NotificationRepository notificationRepo, UserRepository userRepo) {
+    public NotificationService(NotificationRepository notificationRepo, UserRepository userRepo,
+                               ObjectProvider<EmailApproService> emailAppro) {
         this.notificationRepo = notificationRepo;
         this.userRepo = userRepo;
+        this.emailAppro = emailAppro;
     }
 
     // ------------------------------------------------------------------ envoi
@@ -63,6 +69,12 @@ public class NotificationService {
 
     /** Une notification pour un utilisateur sur un module explicite (RH ou APPROVISIONNEMENT). */
     public Notification notifierModule(Integer idUtilisateur, String module, String type, String message, String lien) {
+        return creer(idUtilisateur, module, type, message, lien, false);
+    }
+
+    /** Crée la notification ; pour le module Approvisionnement, la double d'un email (gabarits emails/appro-*). */
+    private Notification creer(Integer idUtilisateur, String module, String type, String message, String lien,
+                               boolean delegation) {
         if (idUtilisateur == null) throw new IllegalArgumentException("Destinataire de notification manquant");
         if (type == null || type.isBlank()) throw new IllegalArgumentException("Type de notification manquant");
         if (message == null || message.isBlank()) throw new IllegalArgumentException("Message de notification manquant");
@@ -73,7 +85,12 @@ public class NotificationService {
         n.setMessage(couper(message.trim(), MESSAGE_MAX));
         n.setLien(lien == null || lien.isBlank() ? null : couper(lien.trim(), LIEN_MAX));
         n.setLu(false);
-        return notificationRepo.save(n);
+        Notification enregistree = notificationRepo.save(n);
+        if (MODULE_APPRO.equals(module)) {
+            EmailApproService mail = emailAppro.getIfAvailable();
+            if (mail != null) mail.envoyer(idUtilisateur, n.getType(), n.getMessage(), n.getLien(), delegation);
+        }
+        return enregistree;
     }
 
     /** Une notification pour chaque utilisateur. Retourne le nombre de notifications créées. */
@@ -112,7 +129,7 @@ public class NotificationService {
         if (!titulaires.isEmpty()) {
             for (NotificationRepository.DelegationRow d : notificationRepo.findDelegationsEnCours(titulaires, perimetreDelegation)) {
                 if (titulaires.contains(d.getIdDelegue())) continue;
-                notifierModule(d.getIdDelegue(), module, type, message + " (par délégation de " + d.getDelegant() + ")", lien);
+                creer(d.getIdDelegue(), module, type, message + " (par délégation de " + d.getDelegant() + ")", lien, true);
                 nb++;
             }
         }

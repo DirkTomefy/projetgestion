@@ -240,6 +240,38 @@ class ConsultationEtRibSprint1Test {
         assertThrows(IllegalStateException.class, () -> articleService.modifierArticle(idArticle, req));
     }
 
+    @Test
+    void unCartonDe12UnitesCouvreUnBesoinDe8UnitesArrondiAuCartonSuperieur() {
+        // Référentiel (RG-REF-A01) : 1 CARTON = 12 UNITE, facteur > 0 obligatoire
+        int idCarton = jdbc.queryForObject(
+                "INSERT INTO unite_mesure (code, libelle) VALUES (?, 'Carton de 12') RETURNING id",
+                Integer.class, "CRT-" + suffixe);
+        assertThrows(IllegalArgumentException.class, () -> articleService.enregistrerConversion(idArticle,
+                new ArticleReferentielService.ConversionRequest(idCarton, BigDecimal.ZERO)));
+        articleService.enregistrerConversion(idArticle, new ArticleReferentielService.ConversionRequest(idCarton, new BigDecimal("12")));
+        assertEquals(1, articleService.listerConversions(idArticle).size());
+
+        // Besoin de 8 UNITE consulté en CARTON : CEILING(8 / 12) = 1 carton (cahier §4.4)
+        SessionUser acheteur = acheteurTest();
+        Integer ligne = creerLigneDaPourArticle(acheteur, idArticle, UNITE_DEV, LocalDate.now().plusDays(10), new BigDecimal("8"));
+        ConsultationService.ConsultationDetailDto cf = consultationService.creerConsultation(
+                new ConsultationService.CreerConsultationRequest(
+                        "Achat au carton", "GLOBAL", "EQUILIBRE", null, null, null, null, null,
+                        List.of(new ConsultationService.LigneConsultationRequest(ligne, idCarton)), false),
+                acheteur.getId());
+        assertEquals(idCarton, cf.lignes().get(0).idUnite());
+        assertEquals(0, BigDecimal.ONE.compareTo(cf.lignes().get(0).quantite()));
+
+        // Un besoin de 13 UNITE demande 2 cartons (24 unités, reliquat de 11 en stock après réception)
+        Integer ligne13 = creerLigneDaPourArticle(acheteur, idArticle, UNITE_DEV, LocalDate.now().plusDays(10), new BigDecimal("13"));
+        ConsultationService.ConsultationDetailDto cf13 = consultationService.creerConsultation(
+                new ConsultationService.CreerConsultationRequest(
+                        "Achat au carton (13)", "GLOBAL", "EQUILIBRE", null, null, null, null, null,
+                        List.of(new ConsultationService.LigneConsultationRequest(ligne13, idCarton)), false),
+                acheteur.getId());
+        assertEquals(0, new BigDecimal("2").compareTo(cf13.lignes().get(0).quantite()));
+    }
+
     private SessionUser acheteurTest() {
         SessionUser su = SessionUser.from(userRepo.findByLogin("dev.senior").orElseThrow());
         su.setRoles(List.of("Acheteur"));
@@ -251,9 +283,14 @@ class ConsultationEtRibSprint1Test {
     }
 
     private Integer creerLigneDaPourArticle(SessionUser acheteur, int idArt, int idUniteImputation, LocalDate dateSouhaitee) {
+        return creerLigneDaPourArticle(acheteur, idArt, idUniteImputation, dateSouhaitee, new BigDecimal("10"));
+    }
+
+    private Integer creerLigneDaPourArticle(SessionUser acheteur, int idArt, int idUniteImputation, LocalDate dateSouhaitee,
+                                            BigDecimal quantite) {
         DemandeAchatRequest req = new DemandeAchatRequest(
                 "MATIERE_PREMIERE", idUniteImputation, null, dateSouhaitee, "Besoin consultation test",
-                List.of(new DemandeAchatRequest.LigneRequest(idArt, null, new BigDecimal("10"), null, null)));
+                List.of(new DemandeAchatRequest.LigneRequest(idArt, null, quantite, null, null)));
         DemandeAchatFicheDto brouillon = daService.creerBrouillon(req, acheteur);
         DemandeAchatFicheDto soumise = daService.soumettre(brouillon.id(), acheteur);
         return soumise.lignes().get(0).id();
