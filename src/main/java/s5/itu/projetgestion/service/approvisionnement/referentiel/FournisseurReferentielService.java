@@ -192,6 +192,10 @@ public class FournisseurReferentielService {
     }
 
     public CoordonneesBancairesTiers creerRib(Integer idTiers, RibRequest req) {
+        return creerRib(idTiers, req, null);
+    }
+
+    public CoordonneesBancairesTiers creerRib(Integer idTiers, RibRequest req, Integer idUser) {
         verifierTiersExiste(idTiers);
         if (req == null) throw new IllegalArgumentException("Données RIB requises.");
         String banque = exigerTexte(req.banque(), "Banque");
@@ -217,10 +221,16 @@ public class FournisseurReferentielService {
         rib.setDateDebut(dateDebut);
         rib.setDateFin(dateFin);
         rib.setActif(actif);
+        rib.setIdUserSaisie(idUser);
+        rib.setDateSaisie(LocalDateTime.now());
         return ribRepo.save(rib);
     }
 
     public CoordonneesBancairesTiers modifierRib(Integer idTiers, Integer idRib, RibRequest req) {
+        return modifierRib(idTiers, idRib, req, null);
+    }
+
+    public CoordonneesBancairesTiers modifierRib(Integer idTiers, Integer idRib, RibRequest req, Integer idUser) {
         verifierTiersExiste(idTiers);
         if (req == null) throw new IllegalArgumentException("Données RIB requises.");
         CoordonneesBancairesTiers rib = ribRepo.findById(idRib)
@@ -250,6 +260,8 @@ public class FournisseurReferentielService {
         rib.setDateDebut(dateDebut);
         rib.setDateFin(dateFin);
         rib.setActif(actif);
+        if (idUser != null) rib.setIdUserSaisie(idUser);
+        rib.setDateSaisie(LocalDateTime.now());
         return ribRepo.save(rib);
     }
 

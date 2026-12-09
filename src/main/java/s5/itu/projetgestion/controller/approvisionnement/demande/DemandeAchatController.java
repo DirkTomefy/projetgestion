@@ -2,6 +2,7 @@ package s5.itu.projetgestion.controller.approvisionnement.demande;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
+import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -118,6 +119,29 @@ public class DemandeAchatController {
         DemandeAchatFicheDto dto = service.annulerLigne(id, idLigne, body == null ? null : body.motif(),
                 Acces.connecte(session));
         AuditContext.annoter(request, TYPE_ENTITE, id, "Annulation ligne #" + idLigne + " de " + dto.reference());
+        return dto;
+    }
+
+    @GetMapping("/{id:\\d+}/lignes/{idLigne:\\d+}/emplacements-stock")
+    public List<DemandeAchatService.EmplacementStockDispoDto> emplacementsStock(
+            @PathVariable Integer id, @PathVariable Integer idLigne, HttpSession session) {
+        return service.listerEmplacementsStockLigne(id, idLigne, Acces.connecte(session));
+    }
+
+    @PostMapping("/{id:\\d+}/lignes/{idLigne:\\d+}/servir-stock")
+    public DemandeAchatFicheDto servirSurStock(@PathVariable Integer id, @PathVariable Integer idLigne,
+                                               @RequestBody DemandeAchatService.ServirStockRequest body,
+                                               HttpSession session, HttpServletRequest request) {
+        DemandeAchatFicheDto dto = service.servirLigneSurStock(id, idLigne, body, Acces.connecte(session));
+        AuditContext.annoter(request, TYPE_ENTITE, id, "Service sur stock ligne #" + idLigne + " de " + dto.reference());
+        return dto;
+    }
+
+    @PostMapping("/{id:\\d+}/confirmer-reception")
+    public DemandeAchatFicheDto confirmerReception(@PathVariable Integer id, HttpSession session,
+                                                   HttpServletRequest request) {
+        DemandeAchatFicheDto dto = service.confirmerReceptionInterne(id, Acces.connecte(session));
+        AuditContext.annoter(request, TYPE_ENTITE, id, "Confirmation réception interne " + dto.reference());
         return dto;
     }
 }

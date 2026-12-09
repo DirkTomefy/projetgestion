@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.Page;
@@ -46,6 +47,7 @@ import s5.itu.projetgestion.repository.organisation.PosteRepository;
 import s5.itu.projetgestion.repository.organisation.UniteOrgaRepository;
 import s5.itu.projetgestion.repository.recrutement.DelegationRepository;
 import s5.itu.projetgestion.service.approvisionnement.port.AutoriteApproService;
+import s5.itu.projetgestion.service.approvisionnement.port.BudgetApproPort;
 import s5.itu.projetgestion.service.approvisionnement.port.CompteurReferenceService;
 import s5.itu.projetgestion.service.approvisionnement.port.DemandeAchatPort;
 import s5.itu.projetgestion.service.approvisionnement.port.ReferentielLookupPort;
@@ -59,6 +61,39 @@ public class DemandeAchatService implements DemandeAchatPort {
     public static final String MODULE_APPRO = "APPROVISIONNEMENT";
     public static final String NATURE_BUDGET_APPRO = "APPROVISIONNEMENT";
     public static final String NATURE_BUDGET_INVEST = "INVESTISSEMENT";
+
+    private static final BigDecimal ZERO_4 = BigDecimal.ZERO.setScale(4, RoundingMode.HALF_UP);
+
+    private static final Set<String> ETATS_DA_SERVICE_STOCK = Set.of(
+            DemandeAchat.ETAT_A_TRAITER_ACHAT,
+            DemandeAchat.ETAT_EN_COURS_ACHAT,
+            DemandeAchat.ETAT_COMMANDEE
+    );
+
+    private static final Set<String> ETATS_LIGNE_SERVICE_STOCK = Set.of(
+            DemandeAchatLigne.ETAT_A_TRAITER,
+            DemandeAchatLigne.ETAT_A_ACHETER,
+            DemandeAchatLigne.ETAT_COMMANDEE
+    );
+
+    public record EmplacementStockDispoDto(
+            Integer idEmplacement,
+            Integer idDepot,
+            String codeDepot,
+            String libelleDepot,
+            String codeEmplacement,
+            String libelleEmplacement,
+            BigDecimal netDisponible,
+            BigDecimal cump,
+            boolean estDepotCible
+    ) {}
+
+    public record ServirStockRequest(
+            Integer idEmplacementSource,
+            BigDecimal qteAServir,
+            Boolean passerReliquatAAcheter,
+            String commentaire
+    ) {}
 
     private static final Set<String> ETATS_LIGNE_VALIDES = Set.of(
             DemandeAchatLigne.ETAT_A_TRAITER,
@@ -85,6 +120,7 @@ public class DemandeAchatService implements DemandeAchatPort {
     private final NotificationService notificationService;
     private final ObjectProvider<ReferentielLookupPort> referentielProvider;
     private final ObjectProvider<StockService> stockServiceProvider;
+    private final ObjectProvider<BudgetApproPort> budgetApproProvider;
     private final UserRepository userRepo;
     private final UniteOrgaRepository uniteRepo;
     private final PosteRepository posteRepo;
@@ -101,6 +137,7 @@ public class DemandeAchatService implements DemandeAchatPort {
             NotificationService notificationService,
             ObjectProvider<ReferentielLookupPort> referentielProvider,
             ObjectProvider<StockService> stockServiceProvider,
+            ObjectProvider<BudgetApproPort> budgetApproProvider,
             UserRepository userRepo,
             UniteOrgaRepository uniteRepo,
             PosteRepository posteRepo,
@@ -115,6 +152,7 @@ public class DemandeAchatService implements DemandeAchatPort {
         this.notificationService = notificationService;
         this.referentielProvider = referentielProvider;
         this.stockServiceProvider = stockServiceProvider;
+        this.budgetApproProvider = budgetApproProvider;
         this.userRepo = userRepo;
         this.uniteRepo = uniteRepo;
         this.posteRepo = posteRepo;
@@ -345,7 +383,7 @@ public class DemandeAchatService implements DemandeAchatPort {
         if (DemandeAchat.NATURE_MATIERE_PREMIERE.equals(da.getNature())) {
             da.setIdPosteValideurN1(null);
             da.setEtat(DemandeAchat.ETAT_A_TRAITER_ACHAT);
-            passerLignesAAcheter(lignes);
+            initialiserLignesPourTraitementAchat(lignes);
             da = daRepo.save(da);
 
             historiser(da.getId(), null, DemandeAchat.ETAT_BROUILLON, DemandeAchat.ETAT_A_TRAITER_ACHAT,
@@ -359,7 +397,7 @@ public class DemandeAchatService implements DemandeAchatPort {
         if (n1.directAchat()) {
             da.setIdPosteValideurN1(null);
             da.setEtat(DemandeAchat.ETAT_A_TRAITER_ACHAT);
-            passerLignesAAcheter(lignes);
+            initialiserLignesPourTraitementAchat(lignes);
             da = daRepo.save(da);
 
             historiser(da.getId(), null, DemandeAchat.ETAT_BROUILLON, DemandeAchat.ETAT_A_TRAITER_ACHAT,
@@ -407,7 +445,7 @@ public class DemandeAchatService implements DemandeAchatPort {
         String etatAvant = da.getEtat();
         da.setEtat(DemandeAchat.ETAT_A_TRAITER_ACHAT);
         List<DemandeAchatLigne> lignes = ligneRepo.findByIdDaOrderByIdAsc(da.getId());
-        passerLignesAAcheter(lignes);
+        initialiserLignesPourTraitementAchat(lignes);
         da = daRepo.save(da);
 
         historiser(da.getId(), null, etatAvant, DemandeAchat.ETAT_A_TRAITER_ACHAT,
@@ -456,6 +494,204 @@ public class DemandeAchatService implements DemandeAchatPort {
     }
 
     // =========================================================================
+    // Servir sur stock & Confirmation réception interne (RG-DA-05..07)
+    // =========================================================================
+
+    @Transactional(readOnly = true)
+    public List<EmplacementStockDispoDto> listerEmplacementsStockLigne(Integer idDa, Integer idLigne, SessionUser su) {
+        exigerSession(su);
+        if (!Acces.aRole(su, Acces.ACHETEUR, Acces.RESPONSABLE_APPRO, Acces.MAGASINIER)) {
+            throw new AccesRefuseException("Action réservée aux rôles Acheteur, ResponsableAppro ou Magasinier.");
+        }
+        DemandeAchat da = chargerDa(idDa);
+        DemandeAchatLigne ligne = ligneRepo.findById(idLigne)
+                .orElseThrow(() -> new IllegalArgumentException("Ligne de DA introuvable : " + idLigne));
+        if (!da.getId().equals(ligne.getIdDa())) {
+            throw new IllegalArgumentException("La ligne #" + idLigne + " n'appartient pas à la DA #" + idDa + ".");
+        }
+        int depotCible = da.getIdDepotCible() == null ? -1 : da.getIdDepotCible();
+        return jdbc.query("""
+                SELECT
+                    e.id AS id_emplacement,
+                    d.id AS id_depot,
+                    d.code AS code_depot,
+                    d.libelle AS libelle_depot,
+                    e.code AS code_emplacement,
+                    e.libelle AS libelle_emplacement,
+                    COALESCE(SUM(s.quantite - s.qte_reservee), 0) AS net_dispo,
+                    COALESCE(v.cump, 0) AS cump
+                FROM emplacement e
+                JOIN depot d ON d.id = e.id_depot
+                LEFT JOIN stock_solde s ON s.id_emplacement = e.id AND s.id_article = ?
+                LEFT JOIN valorisation_article_depot v ON v.id_article = ? AND v.id_depot = d.id
+                WHERE e.type = 'DISPONIBLE' AND e.actif = true AND d.actif = true
+                GROUP BY e.id, d.id, d.code, d.libelle, e.code, e.libelle, v.cump
+                ORDER BY (CASE WHEN d.id = ? THEN 0 ELSE 1 END), net_dispo DESC, d.code ASC, e.code ASC
+                """, (rs, i) -> {
+            int idDep = rs.getInt("id_depot");
+            return new EmplacementStockDispoDto(
+                    rs.getInt("id_emplacement"),
+                    idDep,
+                    rs.getString("code_depot"),
+                    rs.getString("libelle_depot"),
+                    rs.getString("code_emplacement"),
+                    rs.getString("libelle_emplacement"),
+                    rs.getBigDecimal("net_dispo").setScale(4, RoundingMode.HALF_UP),
+                    rs.getBigDecimal("cump").setScale(4, RoundingMode.HALF_UP),
+                    da.getIdDepotCible() != null && da.getIdDepotCible().equals(idDep)
+            );
+        }, ligne.getIdArticle(), ligne.getIdArticle(), depotCible);
+    }
+
+    public DemandeAchatFicheDto servirLigneSurStock(Integer idDa, Integer idLigne, ServirStockRequest req, SessionUser su) {
+        exigerSession(su);
+        if (!Acces.aRole(su, Acces.ACHETEUR, Acces.RESPONSABLE_APPRO, Acces.MAGASINIER)) {
+            throw new AccesRefuseException("Action réservée aux rôles Acheteur, ResponsableAppro ou Magasinier.");
+        }
+        if (req == null) {
+            throw new IllegalArgumentException("Données de service sur stock manquantes.");
+        }
+        DemandeAchat da = chargerDa(idDa);
+        if (!ETATS_DA_SERVICE_STOCK.contains(da.getEtat())) {
+            throw new IllegalStateException("Impossible de servir sur stock une DA à l'état " + da.getEtat() + ".");
+        }
+        DemandeAchatLigne ligne = ligneRepo.findById(idLigne)
+                .orElseThrow(() -> new IllegalArgumentException("Ligne de DA introuvable : " + idLigne));
+        if (!da.getId().equals(ligne.getIdDa())) {
+            throw new IllegalArgumentException("La ligne #" + idLigne + " n'appartient pas à la DA #" + idDa + ".");
+        }
+        if (!ETATS_LIGNE_SERVICE_STOCK.contains(ligne.getEtat())) {
+            throw new IllegalStateException("Impossible de servir sur stock une ligne à l'état " + ligne.getEtat() + ".");
+        }
+
+        ReferentielLookupPort.ArticleInfoDto art = lireArticleInfo(ligne.getIdArticle());
+        if (art == null || !art.actif() || !art.estStockable()) {
+            throw new IllegalArgumentException("Cet article n'est pas stockable ou est inactif.");
+        }
+
+        BigDecimal qteServieActuelle = ligne.getQteServieStock() == null ? ZERO_4 : ligne.getQteServieStock();
+        BigDecimal besoinRestant = ligne.getQteBaseDemandee().subtract(qteServieActuelle).setScale(4, RoundingMode.HALF_UP);
+        if (besoinRestant.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalStateException("Cette ligne est déjà intégralement servie.");
+        }
+
+        BigDecimal qte = req.qteAServir() == null ? ZERO_4 : req.qteAServir().setScale(4, RoundingMode.HALF_UP);
+        if (qte.compareTo(BigDecimal.ZERO) < 0) {
+            throw new IllegalArgumentException("La quantité à servir ne peut pas être négative.");
+        }
+        if (qte.compareTo(besoinRestant) > 0) {
+            throw new IllegalArgumentException("La quantité à servir (" + qte.stripTrailingZeros().toPlainString()
+                    + ") dépasse le besoin restant (" + besoinRestant.stripTrailingZeros().toPlainString() + ").");
+        }
+
+        boolean passerReliquat = req.passerReliquatAAcheter() == null || req.passerReliquatAAcheter();
+        String motifPropre = cleanOrNull(req.commentaire());
+
+        if (qte.compareTo(BigDecimal.ZERO) == 0) {
+            if (DemandeAchatLigne.ETAT_COMMANDEE.equals(ligne.getEtat())) {
+                throw new IllegalArgumentException("La quantité remise au demandeur doit être strictement positive sur une ligne commandée.");
+            }
+            if (!passerReliquat) {
+                throw new IllegalArgumentException("Indiquez une quantité à servir > 0 ou envoyez le reliquat à l'achat.");
+            }
+            if (stockNetTotalTousDepots(ligne.getIdArticle()).compareTo(BigDecimal.ZERO) > 0 && motifPropre == null) {
+                throw new IllegalArgumentException(
+                        "Un motif est obligatoire pour envoyer toute la ligne à l'achat sans utiliser le stock disponible.");
+            }
+        } else {
+            if (req.idEmplacementSource() == null) {
+                throw new IllegalArgumentException("L'emplacement source est obligatoire pour servir sur stock.");
+            }
+            ReferentielLookupPort ref = referentielProvider.getIfAvailable();
+            if (ref != null) {
+                ReferentielLookupPort.EmplacementInfoDto empl = ref.lireEmplacement(req.idEmplacementSource());
+                if (empl == null || !empl.actif() || !"DISPONIBLE".equals(empl.type())) {
+                    throw new IllegalArgumentException("L'emplacement source doit être actif et de type DISPONIBLE.");
+                }
+            }
+            StockService stockService = stockServiceProvider.getIfAvailable();
+            if (stockService == null) {
+                throw new IllegalStateException("Moteur de stock indisponible.");
+            }
+            String motifMvt = motifPropre != null ? motifPropre : "Servie sur stock " + da.getReference();
+            stockService.enregistrerSortie(new StockService.SortieStockCmd(
+                    "SORTIE_INTERNE",
+                    ligne.getIdArticle(),
+                    req.idEmplacementSource(),
+                    null,
+                    qte,
+                    "DEMANDE_ACHAT",
+                    ligne.getId(),
+                    motifMvt,
+                    su.getId()
+            ));
+        }
+
+        BigDecimal nouveauServi = qteServieActuelle.add(qte).setScale(4, RoundingMode.HALF_UP);
+        BigDecimal reliquat = ligne.getQteBaseDemandee().subtract(nouveauServi).max(BigDecimal.ZERO).setScale(4, RoundingMode.HALF_UP);
+        String etatLigneAvant = ligne.getEtat();
+        String nouvelEtatLigne;
+
+        ligne.setQteServieStock(nouveauServi);
+        if (reliquat.compareTo(BigDecimal.ZERO) == 0) {
+            ligne.setQteAAcheter(ZERO_4);
+            nouvelEtatLigne = DemandeAchatLigne.ETAT_SERVIE_STOCK;
+        } else if (DemandeAchatLigne.ETAT_COMMANDEE.equals(etatLigneAvant)) {
+            ligne.setQteAAcheter(ZERO_4);
+            nouvelEtatLigne = DemandeAchatLigne.ETAT_COMMANDEE;
+        } else if (passerReliquat) {
+            ligne.setQteAAcheter(reliquat);
+            nouvelEtatLigne = DemandeAchatLigne.ETAT_A_ACHETER;
+        } else {
+            ligne.setQteAAcheter(ZERO_4);
+            nouvelEtatLigne = DemandeAchatLigne.ETAT_A_TRAITER;
+        }
+        ligne.setEtat(nouvelEtatLigne);
+        ligneRepo.save(ligne);
+
+        String actionHisto = qte.compareTo(BigDecimal.ZERO) > 0 ? "SERVIE_STOCK" : "ARBITRAGE_ACHAT";
+        String detailHisto = qte.compareTo(BigDecimal.ZERO) > 0
+                ? "Servi sur stock : " + qte.stripTrailingZeros().toPlainString()
+                        + (reliquat.compareTo(BigDecimal.ZERO) > 0 ? " ; reliquat : " + reliquat.stripTrailingZeros().toPlainString() : " (complet)")
+                        + (motifPropre != null ? " — " + motifPropre : "")
+                : "Envoi intégral à l'achat (" + reliquat.stripTrailingZeros().toPlainString() + ")"
+                        + (motifPropre != null ? " — " + motifPropre : "");
+        historiser(da.getId(), ligne.getId(), etatLigneAvant, nouvelEtatLigne, actionHisto, su.getId(), null, detailHisto);
+
+        String etatDaAvant = da.getEtat();
+        String etatDaApres = recalculerEtatDa(da);
+        if (!etatDaAvant.equals(etatDaApres)) {
+            historiser(da.getId(), null, etatDaAvant, etatDaApres, "RECALCUL_ETAT", su.getId(), null,
+                    "Recalcul suite au traitement stock de la ligne #" + ligne.getId());
+            if (DemandeAchat.ETAT_SERVIE_STOCK.equals(etatDaApres)) {
+                notificationService.notifierModule(da.getIdDemandeur(), MODULE_APPRO, "DA_SERVIE_STOCK",
+                        "Votre demande d'achat " + da.getReference() + " a été servie sur stock. Merci de confirmer sa réception.",
+                        "/appro/demandes/" + da.getId());
+            }
+        }
+        return construireFiche(da, su);
+    }
+
+    public DemandeAchatFicheDto confirmerReceptionInterne(Integer idDa, SessionUser su) {
+        exigerSession(su);
+        DemandeAchat da = chargerDa(idDa);
+        if (!DemandeAchat.ETAT_SERVIE_STOCK.equals(da.getEtat())) {
+            throw new IllegalStateException("Seule une demande d'achat à l'état SERVIE_STOCK peut être confirmée.");
+        }
+        if (!su.getId().equals(da.getIdDemandeur()) && !Acces.aRole(su, Acces.ADMIN)) {
+            throw new AccesRefuseException("Seul le demandeur peut confirmer la réception interne.");
+        }
+        String etatAvant = da.getEtat();
+        da.setDateReceptionInterne(LocalDateTime.now());
+        da.setEtat(DemandeAchat.ETAT_CLOTUREE);
+        da = daRepo.save(da);
+
+        historiser(da.getId(), null, etatAvant, DemandeAchat.ETAT_CLOTUREE,
+                "CONFIRMATION_RECEPTION", su.getId(), null, "Réception interne confirmée par le demandeur.");
+        return construireFiche(da, su);
+    }
+
+    // =========================================================================
     // Annulation DA et ligne (RG-DA-10)
     // =========================================================================
 
@@ -471,12 +707,11 @@ public class DemandeAchatService implements DemandeAchatPort {
             throw new IllegalStateException("Impossible d'annuler une demande d'achat à l'état " + da.getEtat() + ".");
         }
         List<DemandeAchatLigne> lignes = ligneRepo.findByIdDaOrderByIdAsc(da.getId());
-        boolean dejaEngagee = lignes.stream().anyMatch(l ->
-                DemandeAchatLigne.ETAT_COMMANDEE.equals(l.getEtat())
-                        || DemandeAchatLigne.ETAT_SERVIE_STOCK.equals(l.getEtat()));
+        boolean dejaEngagee = lignes.stream().anyMatch(DemandeAchatService::ligneEngagee);
         if (dejaEngagee) {
             throw new IllegalStateException(
-                    "Annulation impossible : au moins une ligne est déjà commandée ou servie sur stock.");
+                    "Annulation impossible : au moins une ligne est déjà commandée ou servie (même partiellement) sur stock. "
+                            + "Annulez plutôt les lignes ou reliquats restants.");
         }
 
         String motifPropre = motif.trim();
@@ -529,15 +764,30 @@ public class DemandeAchatService implements DemandeAchatPort {
             throw new IllegalStateException(
                     "Impossible d'annuler une ligne à l'état " + ligne.getEtat() + ".");
         }
+        if (DemandeAchatLigne.ETAT_EN_CONSULTATION.equals(ligne.getEtat())) {
+            throw new IllegalStateException(
+                    "Impossible d'annuler ou d'abandonner le reliquat d'une ligne engagée dans une consultation en cours.");
+        }
 
         String motifPropre = motif.trim();
         String etatLigneAvant = ligne.getEtat();
-        ligne.setEtat(DemandeAchatLigne.ETAT_ANNULEE);
-        ligne.setQteAAcheter(BigDecimal.ZERO.setScale(4, RoundingMode.HALF_UP));
-        ligneRepo.save(ligne);
-
-        historiser(da.getId(), ligne.getId(), etatLigneAvant, DemandeAchatLigne.ETAT_ANNULEE,
-                "ANNULATION_LIGNE", su.getId(), null, motifPropre);
+        BigDecimal dejaServi = ligne.getQteServieStock() == null ? ZERO_4 : ligne.getQteServieStock();
+        if (dejaServi.compareTo(BigDecimal.ZERO) > 0) {
+            // Une partie a déjà été remise au demandeur : on abandonne seulement le reliquat,
+            // la ligne reste SERVIE_STOCK pour garder la trace de la sortie et permettre la confirmation interne.
+            ligne.setEtat(DemandeAchatLigne.ETAT_SERVIE_STOCK);
+            ligne.setQteAAcheter(ZERO_4);
+            ligneRepo.save(ligne);
+            historiser(da.getId(), ligne.getId(), etatLigneAvant, DemandeAchatLigne.ETAT_SERVIE_STOCK,
+                    "ABANDON_RELIQUAT", su.getId(), null,
+                    "Reliquat abandonné (déjà servi : " + dejaServi.stripTrailingZeros().toPlainString() + ") — " + motifPropre);
+        } else {
+            ligne.setEtat(DemandeAchatLigne.ETAT_ANNULEE);
+            ligne.setQteAAcheter(ZERO_4);
+            ligneRepo.save(ligne);
+            historiser(da.getId(), ligne.getId(), etatLigneAvant, DemandeAchatLigne.ETAT_ANNULEE,
+                    "ANNULATION_LIGNE", su.getId(), null, motifPropre);
+        }
 
         String etatDaAvant = da.getEtat();
         String etatDaApres = recalculerEtatDa(da);
@@ -547,7 +797,15 @@ public class DemandeAchatService implements DemandeAchatPort {
                 da = daRepo.save(da);
             }
             historiser(da.getId(), null, etatDaAvant, etatDaApres,
-                    "RECALCUL_ETAT", su.getId(), null, "Recalcul suite à l'annulation de la ligne #" + ligne.getId());
+                    "RECALCUL_ETAT", su.getId(), null,
+                    dejaServi.compareTo(BigDecimal.ZERO) > 0
+                            ? "Recalcul suite à l'abandon du reliquat de la ligne #" + ligne.getId()
+                            : "Recalcul suite à l'annulation de la ligne #" + ligne.getId());
+            if (DemandeAchat.ETAT_SERVIE_STOCK.equals(etatDaApres)) {
+                notificationService.notifierModule(da.getIdDemandeur(), MODULE_APPRO, "DA_SERVIE_STOCK",
+                        "Votre demande d'achat " + da.getReference() + " a été servie sur stock. Merci de confirmer sa réception.",
+                        "/appro/demandes/" + da.getId());
+            }
         }
         return construireFiche(da, su);
     }
@@ -705,6 +963,7 @@ public class DemandeAchatService implements DemandeAchatPort {
     public DemandeAchatFicheDto fiche(Integer id, SessionUser su) {
         exigerSession(su);
         DemandeAchat da = chargerDa(id);
+        verifierDroitLecture(da, su);
         return construireFiche(da, su);
     }
 
@@ -726,6 +985,7 @@ public class DemandeAchatService implements DemandeAchatPort {
         }
 
         List<LigneDaAAcheterDto> result = new ArrayList<>();
+        Map<String, Boolean> cacheInvestValide = new HashMap<>();
         for (DemandeAchatLigne l : lignes) {
             DemandeAchat da = daParId.get(l.getIdDa());
             if (da == null) continue;
@@ -743,7 +1003,13 @@ public class DemandeAchatService implements DemandeAchatPort {
                 continue;
             }
             ReferentielLookupPort.ArticleInfoDto art = lireArticleInfo(l.getIdArticle());
-            String nb = determinerNatureBudget(art);
+            boolean budgetInvestValide = false;
+            if (art != null && "IMMOBILISATION".equalsIgnoreCase(art.categorie())) {
+                String cle = da.getIdUniteImputation() + ":" + ex;
+                budgetInvestValide = cacheInvestValide.computeIfAbsent(cle,
+                        k -> existeBudgetInvestissementValide(da.getIdUniteImputation(), ex));
+            }
+            String nb = determinerNatureBudget(art, budgetInvestValide);
             if (natureBudget != null && !natureBudget.isBlank() && !natureBudget.trim().equalsIgnoreCase(nb)) {
                 continue;
             }
@@ -771,7 +1037,10 @@ public class DemandeAchatService implements DemandeAchatPort {
                 .orElseThrow(() -> new IllegalArgumentException("Ligne de DA introuvable : " + idDaLigne));
         DemandeAchat da = chargerDa(l.getIdDa());
         ReferentielLookupPort.ArticleInfoDto art = lireArticleInfo(l.getIdArticle());
-        String nb = determinerNatureBudget(art);
+        int ex = da.getDateSouhaitee().getYear();
+        boolean budgetInvestValide = art != null && "IMMOBILISATION".equalsIgnoreCase(art.categorie())
+                && existeBudgetInvestissementValide(da.getIdUniteImputation(), ex);
+        String nb = determinerNatureBudget(art, budgetInvestValide);
         Integer idUnite = art != null ? art.idUniteBase() : l.getIdUnite();
         return new LigneDaAAcheterDto(
                 l.getId(),
@@ -874,9 +1143,7 @@ public class DemandeAchatService implements DemandeAchatPort {
         boolean peutRefuserN1 = peutValiderN1;
 
         boolean droitAnnulationRole = aDroitAnnulation(da, su);
-        boolean aucuneLigneEngagee = lignes.stream().noneMatch(l ->
-                DemandeAchatLigne.ETAT_COMMANDEE.equals(l.getEtat())
-                        || DemandeAchatLigne.ETAT_SERVIE_STOCK.equals(l.getEtat()));
+        boolean aucuneLigneEngagee = lignes.stream().noneMatch(DemandeAchatService::ligneEngagee);
         boolean peutAnnuler = droitAnnulationRole
                 && !ETATS_DA_NON_ANNULABLES.contains(da.getEtat())
                 && aucuneLigneEngagee;
@@ -885,6 +1152,12 @@ public class DemandeAchatService implements DemandeAchatPort {
                 && !DemandeAchat.ETAT_ANNULEE.equals(da.getEtat())
                 && !DemandeAchat.ETAT_REFUSEE.equals(da.getEtat())
                 && !DemandeAchat.ETAT_CLOTUREE.equals(da.getEtat());
+
+        boolean droitServiceStockRole = Acces.aRole(su, Acces.ACHETEUR, Acces.RESPONSABLE_APPRO, Acces.MAGASINIER)
+                && ETATS_DA_SERVICE_STOCK.contains(da.getEtat());
+        boolean peutConfirmerReception = DemandeAchat.ETAT_SERVIE_STOCK.equals(da.getEtat())
+                && da.getDateReceptionInterne() == null
+                && (su.getId().equals(da.getIdDemandeur()) || Acces.aRole(su, Acces.ADMIN));
 
         List<DemandeAchatFicheDto.LigneDto> ligneDtos = lignes.stream().map(l -> {
             ReferentielLookupPort.ArticleInfoDto art = lireArticleInfo(l.getIdArticle());
@@ -898,23 +1171,37 @@ public class DemandeAchatService implements DemandeAchatPort {
             BigDecimal stockPhys = null;
             BigDecimal stockRes = null;
             BigDecimal stockNet = null;
-            if (stockService != null && da.getIdDepotCible() != null) {
-                try {
-                    StockService.StockDisponibleDto sd = stockService.getStockNetDisponible(l.getIdArticle(), da.getIdDepotCible());
-                    if (sd != null) {
-                        stockPhys = sd.physiqueDisponible();
-                        stockRes = sd.reserve();
-                        stockNet = sd.netDisponible();
+            if (art != null && art.estStockable()) {
+                if (stockService != null && da.getIdDepotCible() != null) {
+                    try {
+                        StockService.StockDisponibleDto sd = stockService.getStockNetDisponible(l.getIdArticle(), da.getIdDepotCible());
+                        if (sd != null) {
+                            stockPhys = sd.physiqueDisponible();
+                            stockRes = sd.reserve();
+                            stockNet = sd.netDisponible();
+                        }
+                    } catch (RuntimeException ignored) {
+                        // Dépôt non encore initialisé
                     }
-                } catch (RuntimeException ignored) {
-                    // Article non stockable ou dépôt non encore initialisé
+                } else {
+                    BigDecimal[] totaux = sommesStockTousDepots(l.getIdArticle());
+                    stockPhys = totaux[0];
+                    stockRes = totaux[1];
+                    stockNet = totaux[2];
                 }
             }
 
             boolean peutAnnulerLigne = peutAnnulerLignesDa
                     && !DemandeAchatLigne.ETAT_COMMANDEE.equals(l.getEtat())
+                    && !DemandeAchatLigne.ETAT_EN_CONSULTATION.equals(l.getEtat())
                     && !DemandeAchatLigne.ETAT_SERVIE_STOCK.equals(l.getEtat())
                     && !DemandeAchatLigne.ETAT_ANNULEE.equals(l.getEtat());
+
+            BigDecimal qteServie = l.getQteServieStock() == null ? ZERO_4 : l.getQteServieStock();
+            boolean peutServirStock = droitServiceStockRole
+                    && art != null && art.estStockable()
+                    && ETATS_LIGNE_SERVICE_STOCK.contains(l.getEtat())
+                    && l.getQteBaseDemandee().subtract(qteServie).compareTo(BigDecimal.ZERO) > 0;
 
             return new DemandeAchatFicheDto.LigneDto(
                     l.getId(),
@@ -936,7 +1223,8 @@ public class DemandeAchatService implements DemandeAchatPort {
                     stockPhys,
                     stockRes,
                     stockNet,
-                    peutAnnulerLigne
+                    peutAnnulerLigne,
+                    peutServirStock
             );
         }).toList();
 
@@ -978,7 +1266,8 @@ public class DemandeAchatService implements DemandeAchatPort {
                 calculerMontantIndicatif(lignes),
                 ligneDtos,
                 histoDtos,
-                new DemandeAchatFicheDto.ActionsDto(peutModifier, peutSoumettre, peutValiderN1, peutRefuserN1, peutAnnuler)
+                new DemandeAchatFicheDto.ActionsDto(
+                        peutModifier, peutSoumettre, peutValiderN1, peutRefuserN1, peutAnnuler, peutConfirmerReception)
         );
     }
 
@@ -1033,9 +1322,30 @@ public class DemandeAchatService implements DemandeAchatPort {
         ligneRepo.saveAll(aSauver);
     }
 
-    private void passerLignesAAcheter(List<DemandeAchatLigne> lignes) {
+    /** Ligne commandée, en consultation active ou ayant déjà donné lieu à une sortie de stock (même partielle) : la DA n'est plus annulable en bloc. */
+    private static boolean ligneEngagee(DemandeAchatLigne l) {
+        return DemandeAchatLigne.ETAT_COMMANDEE.equals(l.getEtat())
+                || DemandeAchatLigne.ETAT_EN_CONSULTATION.equals(l.getEtat())
+                || DemandeAchatLigne.ETAT_SERVIE_STOCK.equals(l.getEtat())
+                || (l.getQteServieStock() != null && l.getQteServieStock().compareTo(BigDecimal.ZERO) > 0);
+    }
+
+    /**
+     * RG-DA-05 : lors de l'arrivée au Service Achat, toute ligne stockable disposant d'un stock net > 0
+     * reste à l'état A_TRAITER (qte_a_acheter = 0) pour imposer l'arbitrage/service sur stock avant toute
+     * consultation. Les services (non stockables) et articles à stock disponible nul passent en A_ACHETER.
+     */
+    private void initialiserLignesPourTraitementAchat(List<DemandeAchatLigne> lignes) {
         for (DemandeAchatLigne l : lignes) {
-            if (!DemandeAchatLigne.ETAT_ANNULEE.equals(l.getEtat())) {
+            if (DemandeAchatLigne.ETAT_ANNULEE.equals(l.getEtat())) continue;
+            ReferentielLookupPort.ArticleInfoDto art = lireArticleInfo(l.getIdArticle());
+            BigDecimal stockNetTotal = (art != null && art.estStockable())
+                    ? stockNetTotalTousDepots(l.getIdArticle())
+                    : BigDecimal.ZERO;
+            if (art != null && art.estStockable() && stockNetTotal.compareTo(BigDecimal.ZERO) > 0) {
+                l.setEtat(DemandeAchatLigne.ETAT_A_TRAITER);
+                l.setQteAAcheter(ZERO_4);
+            } else {
                 l.setEtat(DemandeAchatLigne.ETAT_A_ACHETER);
                 BigDecimal reste = l.getQteBaseDemandee()
                         .subtract(l.getQteServieStock() == null ? BigDecimal.ZERO : l.getQteServieStock())
@@ -1045,6 +1355,29 @@ public class DemandeAchatService implements DemandeAchatPort {
             }
         }
         ligneRepo.saveAll(lignes);
+    }
+
+    private BigDecimal stockNetTotalTousDepots(Integer idArticle) {
+        return sommesStockTousDepots(idArticle)[2];
+    }
+
+    private BigDecimal[] sommesStockTousDepots(Integer idArticle) {
+        if (idArticle == null) return new BigDecimal[]{ZERO_4, ZERO_4, ZERO_4};
+        return jdbc.query("""
+                SELECT
+                    COALESCE(SUM(s.quantite), 0) AS phys,
+                    COALESCE(SUM(s.qte_reservee), 0) AS res
+                FROM stock_solde s
+                JOIN emplacement e ON e.id = s.id_emplacement
+                JOIN depot d ON d.id = e.id_depot
+                WHERE s.id_article = ? AND e.type = 'DISPONIBLE' AND e.actif = true AND d.actif = true
+                """, rs -> {
+            if (!rs.next()) return new BigDecimal[]{ZERO_4, ZERO_4, ZERO_4};
+            BigDecimal phys = rs.getBigDecimal("phys").setScale(4, RoundingMode.HALF_UP);
+            BigDecimal res = rs.getBigDecimal("res").setScale(4, RoundingMode.HALF_UP);
+            BigDecimal net = phys.subtract(res).max(BigDecimal.ZERO).setScale(4, RoundingMode.HALF_UP);
+            return new BigDecimal[]{phys, res, net};
+        }, idArticle);
     }
 
     private void notifierServiceAchat(String type, String message, String lien) {
@@ -1131,6 +1464,22 @@ public class DemandeAchatService implements DemandeAchatPort {
         return cible;
     }
 
+    private void verifierDroitLecture(DemandeAchat da, SessionUser su) {
+        if (su.getId().equals(da.getIdDemandeur())) return;
+        if (Acces.aRole(su, Acces.ADMIN, Acces.DG, Acces.FINANCE,
+                Acces.RESPONSABLE_APPRO, Acces.ACHETEUR, Acces.MAGASINIER, Acces.CONTROLEUR_QUALITE)) {
+            return;
+        }
+        if (da.getIdPosteValideurN1() != null && postesValidablesAppro(su).contains(da.getIdPosteValideurN1())) {
+            return;
+        }
+        if (!DemandeAchat.ETAT_BROUILLON.equals(da.getEtat())
+                && Objects.equals(resoudreUniteUtilisateur(su), da.getIdUniteEmettrice())) {
+            return;
+        }
+        throw new AccesRefuseException("Vous n'êtes pas autorisé à consulter cette demande d'achat.");
+    }
+
     private boolean aDroitAnnulation(DemandeAchat da, SessionUser su) {
         return su.getId().equals(da.getIdDemandeur())
                 || Acces.aRole(su, Acces.ACHETEUR, Acces.RESPONSABLE_APPRO, Acces.DG, Acces.ADMIN);
@@ -1167,8 +1516,16 @@ public class DemandeAchatService implements DemandeAchatPort {
         return postes;
     }
 
-    private String determinerNatureBudget(ReferentielLookupPort.ArticleInfoDto art) {
-        if (art != null && "IMMOBILISATION".equalsIgnoreCase(art.categorie())) {
+    private boolean existeBudgetInvestissementValide(Integer idUniteImputation, int exercice) {
+        if (idUniteImputation == null) return false;
+        BudgetApproPort bp = budgetApproProvider.getIfAvailable();
+        if (bp == null) return false;
+        BudgetApproPort.SituationBudgetDto sit = bp.situationAppro(idUniteImputation, exercice, NATURE_BUDGET_INVEST);
+        return sit != null && sit.budgetExistant() && NATURE_BUDGET_INVEST.equals(sit.natureRetenue());
+    }
+
+    private String determinerNatureBudget(ReferentielLookupPort.ArticleInfoDto art, boolean budgetInvestValide) {
+        if (art != null && "IMMOBILISATION".equalsIgnoreCase(art.categorie()) && budgetInvestValide) {
             return NATURE_BUDGET_INVEST;
         }
         return NATURE_BUDGET_APPRO;

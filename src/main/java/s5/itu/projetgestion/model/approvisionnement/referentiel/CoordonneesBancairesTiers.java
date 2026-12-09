@@ -2,6 +2,7 @@ package s5.itu.projetgestion.model.approvisionnement.referentiel;
 
 import jakarta.persistence.*;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "coordonnees_bancaires_tiers")
@@ -35,6 +36,12 @@ public class CoordonneesBancairesTiers {
     @Column(nullable = false)
     private boolean actif = true;
 
+    @Column(name = "id_user_saisie")
+    private Integer idUserSaisie;
+
+    @Column(name = "date_saisie", nullable = false)
+    private LocalDateTime dateSaisie = LocalDateTime.now();
+
     public Integer getId() { return id; }
     public void setId(Integer id) { this.id = id; }
     public Integer getIdTiers() { return idTiers; }
@@ -53,4 +60,8 @@ public class CoordonneesBancairesTiers {
     public void setDateFin(LocalDate dateFin) { this.dateFin = dateFin; }
     public boolean isActif() { return actif; }
     public void setActif(boolean actif) { this.actif = actif; }
+    public Integer getIdUserSaisie() { return idUserSaisie; }
+    public void setIdUserSaisie(Integer idUserSaisie) { this.idUserSaisie = idUserSaisie; }
+    public LocalDateTime getDateSaisie() { return dateSaisie; }
+    public void setDateSaisie(LocalDateTime dateSaisie) { this.dateSaisie = dateSaisie; }
 }

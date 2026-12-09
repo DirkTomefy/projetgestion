@@ -71,6 +71,9 @@ public class Consultation {
     @Column(name = "motif_transmission_finance", columnDefinition = "TEXT")
     private String motifTransmissionFinance;
 
+    @Column(name = "exiger_arbitrage_dg", nullable = false)
+    private Boolean exigerArbitrageDg = Boolean.FALSE;
+
     @Column(nullable = false, length = 30)
     private String etat = ETAT_OUVERTE;
 
@@ -115,6 +118,8 @@ public class Consultation {
     public void setIdDocumentDerogation(Integer idDocumentDerogation) { this.idDocumentDerogation = idDocumentDerogation; }
     public String getMotifTransmissionFinance() { return motifTransmissionFinance; }
     public void setMotifTransmissionFinance(String motifTransmissionFinance) { this.motifTransmissionFinance = motifTransmissionFinance; }
+    public Boolean getExigerArbitrageDg() { return exigerArbitrageDg; }
+    public void setExigerArbitrageDg(Boolean exigerArbitrageDg) { this.exigerArbitrageDg = exigerArbitrageDg; }
     public String getEtat() { return etat; }
     public void setEtat(String etat) { this.etat = etat; }
     public LocalDateTime getDateCreation() { return dateCreation; }

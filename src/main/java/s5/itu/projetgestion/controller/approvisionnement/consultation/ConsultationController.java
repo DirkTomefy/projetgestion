@@ -145,6 +145,21 @@ public class ConsultationController {
         return dto;
     }
 
+    @PutMapping("/{id}/arbitrage-dg")
+    public ConsultationService.ConsultationDetailDto definirArbitrageDg(
+            @PathVariable Integer id,
+            @RequestBody ConsultationService.ArbitrageDgRequest req,
+            HttpSession session,
+            HttpServletRequest request) {
+        SessionUser su = Acces.exiger(session, Acces.ACHETEUR, Acces.RESPONSABLE_APPRO, Acces.FINANCE, Acces.DG);
+        boolean exiger = req != null && Boolean.TRUE.equals(req.exiger());
+        String motif = req == null ? null : req.motif();
+        var dto = service.definirExigerArbitrageDg(id, exiger, motif, Acces.aRole(su, Acces.DG), su.getId());
+        AuditContext.annoter(request, "CONSULTATION", id,
+                (exiger ? "Escalade arbitrage DG sur " : "Levée arbitrage DG sur ") + dto.reference());
+        return dto;
+    }
+
     private ConsultationService.ProformaRequest lireProformaJson(String json) {
         try {
             return objectMapper.readValue(json, ConsultationService.ProformaRequest.class);

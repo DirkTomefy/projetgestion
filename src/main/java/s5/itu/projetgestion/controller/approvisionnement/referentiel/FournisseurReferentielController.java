@@ -7,6 +7,7 @@ import java.util.Map;
 import org.springframework.web.bind.annotation.*;
 import s5.itu.projetgestion.config.Acces;
 import s5.itu.projetgestion.config.AuditContext;
+import s5.itu.projetgestion.dto.auth.SessionUser;
 import s5.itu.projetgestion.model.approvisionnement.referentiel.CoordonneesBancairesTiers;
 import s5.itu.projetgestion.model.approvisionnement.referentiel.Tiers;
 import s5.itu.projetgestion.service.approvisionnement.referentiel.FournisseurReferentielService;
@@ -23,7 +24,7 @@ public class FournisseurReferentielController {
             Acces.ADMIN, Acces.DG, Acces.FINANCE, Acces.RESPONSABLE_APPRO, Acces.ACHETEUR
     };
     private static final String[] ROLES_ECRITURE_RIB = {
-            Acces.FINANCE, Acces.ADMIN
+            Acces.FINANCE
     };
 
     private final FournisseurReferentielService service;
@@ -79,7 +80,7 @@ public class FournisseurReferentielController {
         return t;
     }
 
-    // --- Coordonnées bancaires / RIB (RG-REF-A05 : écriture strictement Finance ou ADMIN) ---
+    // --- Coordonnées bancaires / RIB (RG-REF-A05 : écriture strictement réservée au rôle Finance, jamais ADMIN) ---
 
     @GetMapping("/{id}/ribs")
     public List<CoordonneesBancairesTiers> listerRibs(@PathVariable Integer id, HttpSession session) {
@@ -91,8 +92,8 @@ public class FournisseurReferentielController {
     public CoordonneesBancairesTiers creerRib(@PathVariable Integer id,
                                               @RequestBody FournisseurReferentielService.RibRequest body,
                                               HttpSession session, HttpServletRequest request) {
-        Acces.exiger(session, ROLES_ECRITURE_RIB);
-        CoordonneesBancairesTiers rib = service.creerRib(id, body);
+        SessionUser su = Acces.exiger(session, ROLES_ECRITURE_RIB);
+        CoordonneesBancairesTiers rib = service.creerRib(id, body, su.getId());
         AuditContext.annoter(request, "RIB_TIERS", rib.getId(), "Ajout RIB tiers #" + id);
         return rib;
     }
@@ -102,8 +103,8 @@ public class FournisseurReferentielController {
                                                  @PathVariable Integer idRib,
                                                  @RequestBody FournisseurReferentielService.RibRequest body,
                                                  HttpSession session, HttpServletRequest request) {
-        Acces.exiger(session, ROLES_ECRITURE_RIB);
-        CoordonneesBancairesTiers rib = service.modifierRib(id, idRib, body);
+        SessionUser su = Acces.exiger(session, ROLES_ECRITURE_RIB);
+        CoordonneesBancairesTiers rib = service.modifierRib(id, idRib, body, su.getId());
         AuditContext.annoter(request, "RIB_TIERS", rib.getId(), "Modification RIB #" + idRib + " tiers #" + id);
         return rib;
     }

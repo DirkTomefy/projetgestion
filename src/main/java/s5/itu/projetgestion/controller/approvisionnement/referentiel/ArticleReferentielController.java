@@ -5,6 +5,7 @@ import jakarta.servlet.http.HttpSession;
 import java.util.List;
 import org.springframework.web.bind.annotation.*;
 import s5.itu.projetgestion.config.Acces;
+import s5.itu.projetgestion.dto.auth.SessionUser;
 import s5.itu.projetgestion.config.AuditContext;
 import s5.itu.projetgestion.model.approvisionnement.referentiel.FamilleArticle;
 import s5.itu.projetgestion.model.approvisionnement.referentiel.UniteMesure;
@@ -14,6 +15,10 @@ import s5.itu.projetgestion.service.approvisionnement.referentiel.ArticleReferen
 @RequestMapping("/api/appro/referentiels")
 public class ArticleReferentielController {
 
+    private static final String[] ROLES_LECTURE = {
+            Acces.ADMIN, Acces.DG, Acces.FINANCE, Acces.RESPONSABLE_APPRO,
+            Acces.ACHETEUR, Acces.MAGASINIER, Acces.CONTROLEUR_QUALITE
+    };
     private static final String[] ROLES_ECRITURE = {
             Acces.ADMIN, Acces.DG, Acces.RESPONSABLE_APPRO, Acces.ACHETEUR
     };
@@ -29,7 +34,7 @@ public class ArticleReferentielController {
     @GetMapping("/familles")
     public List<FamilleArticle> listerFamilles(@RequestParam(required = false) Boolean actif,
                                                HttpSession session) {
-        Acces.connecte(session);
+        Acces.exiger(session, ROLES_LECTURE);
         return service.listerFamilles(actif);
     }
 
@@ -46,8 +51,8 @@ public class ArticleReferentielController {
     public FamilleArticle modifierFamille(@PathVariable Integer id,
                                           @RequestBody ArticleReferentielService.FamilleRequest body,
                                           HttpSession session, HttpServletRequest request) {
-        Acces.exiger(session, ROLES_ECRITURE);
-        FamilleArticle f = service.modifierFamille(id, body);
+        SessionUser su = Acces.exiger(session, ROLES_ECRITURE);
+        FamilleArticle f = service.modifierFamille(id, body, Acces.aRole(su, Acces.DG, Acces.FINANCE));
         AuditContext.annoter(request, "FAMILLE_ARTICLE", f.getId(), "Modification famille article " + f.getCode());
         return f;
     }
@@ -57,7 +62,7 @@ public class ArticleReferentielController {
     @GetMapping("/unites")
     public List<UniteMesure> listerUnites(@RequestParam(required = false) Boolean actif,
                                           HttpSession session) {
-        Acces.connecte(session);
+        Acces.exiger(session, ROLES_LECTURE);
         return service.listerUnites(actif);
     }
 
@@ -91,13 +96,13 @@ public class ArticleReferentielController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int taille,
             HttpSession session) {
-        Acces.connecte(session);
+        Acces.exiger(session, ROLES_LECTURE);
         return service.rechercherArticles(q, categorie, idFamille, actif, page, taille);
     }
 
     @GetMapping("/articles/{id}")
     public ArticleReferentielService.ArticleDto lireArticle(@PathVariable Integer id, HttpSession session) {
-        Acces.connecte(session);
+        Acces.exiger(session, ROLES_LECTURE);
         return service.lireArticle(id);
     }
 
@@ -127,7 +132,7 @@ public class ArticleReferentielController {
     @GetMapping("/articles/{id}/conversions")
     public List<ArticleReferentielService.ConversionDto> listerConversions(@PathVariable Integer id,
                                                                            HttpSession session) {
-        Acces.connecte(session);
+        Acces.exiger(session, ROLES_LECTURE);
         return service.listerConversions(id);
     }
 
@@ -158,7 +163,7 @@ public class ArticleReferentielController {
     @GetMapping("/employes-options")
     public List<ArticleReferentielService.EmployeOptionDto> employesOptions(
             @RequestParam(required = false) String q, HttpSession session) {
-        Acces.connecte(session);
+        Acces.exiger(session, ROLES_LECTURE);
         return service.listerEmployesOptions(q);
     }
 }

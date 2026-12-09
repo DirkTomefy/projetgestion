@@ -10,6 +10,7 @@ import s5.itu.projetgestion.model.approvisionnement.referentiel.Article;
 import s5.itu.projetgestion.model.approvisionnement.referentiel.ArticleConversion;
 import s5.itu.projetgestion.model.approvisionnement.referentiel.Depot;
 import s5.itu.projetgestion.model.approvisionnement.referentiel.Emplacement;
+import s5.itu.projetgestion.model.approvisionnement.referentiel.FamilleArticle;
 import s5.itu.projetgestion.model.approvisionnement.referentiel.TarifFournisseur;
 import s5.itu.projetgestion.model.approvisionnement.referentiel.Tiers;
 import s5.itu.projetgestion.model.approvisionnement.referentiel.UniteMesure;
@@ -17,6 +18,7 @@ import s5.itu.projetgestion.repository.approvisionnement.referentiel.ArticleConv
 import s5.itu.projetgestion.repository.approvisionnement.referentiel.ArticleRepository;
 import s5.itu.projetgestion.repository.approvisionnement.referentiel.DepotRepository;
 import s5.itu.projetgestion.repository.approvisionnement.referentiel.EmplacementRepository;
+import s5.itu.projetgestion.repository.approvisionnement.referentiel.FamilleArticleRepository;
 import s5.itu.projetgestion.repository.approvisionnement.referentiel.TarifFournisseurRepository;
 import s5.itu.projetgestion.repository.approvisionnement.referentiel.TiersRepository;
 import s5.itu.projetgestion.repository.approvisionnement.referentiel.UniteMesureRepository;
@@ -29,6 +31,7 @@ public class ReferentielLookupService implements ReferentielLookupPort {
     private static final BigDecimal UN = new BigDecimal("1.000000");
 
     private final ArticleRepository articleRepo;
+    private final FamilleArticleRepository familleRepo;
     private final ArticleConversionRepository conversionRepo;
     private final EmplacementRepository emplacementRepo;
     private final TiersRepository tiersRepo;
@@ -37,6 +40,7 @@ public class ReferentielLookupService implements ReferentielLookupPort {
     private final DepotRepository depotRepo;
 
     public ReferentielLookupService(ArticleRepository articleRepo,
+                                    FamilleArticleRepository familleRepo,
                                     ArticleConversionRepository conversionRepo,
                                     EmplacementRepository emplacementRepo,
                                     TiersRepository tiersRepo,
@@ -44,6 +48,7 @@ public class ReferentielLookupService implements ReferentielLookupPort {
                                     UniteMesureRepository uniteRepo,
                                     DepotRepository depotRepo) {
         this.articleRepo = articleRepo;
+        this.familleRepo = familleRepo;
         this.conversionRepo = conversionRepo;
         this.emplacementRepo = emplacementRepo;
         this.tiersRepo = tiersRepo;
@@ -132,5 +137,15 @@ public class ReferentielLookupService implements ReferentielLookupPort {
     public String libelleDepot(Integer idDepot) {
         if (idDepot == null) return null;
         return depotRepo.findById(idDepot).map(Depot::getLibelle).orElse(null);
+    }
+
+    @Override
+    public boolean familleExigeArbitrageDg(Integer idArticle) {
+        if (idArticle == null) return false;
+        return articleRepo.findById(idArticle)
+                .map(Article::getIdFamille)
+                .flatMap(familleRepo::findById)
+                .map(FamilleArticle::isArbitrageDgObligatoire)
+                .orElse(false);
     }
 }

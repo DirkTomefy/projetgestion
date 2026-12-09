@@ -43,7 +43,7 @@ class BonCommandePdfTest {
         bc.put("adresseLivraison", "Lot II A 12, Antananarivo");
         bc.put("acheteur", "Acheteur test");
         bc.put("valideur", null);
-        bc.put("consultation", "CON-2026-0001");
+        bc.put("consultation", "CF-2026-0001");
         bc.put("fraisAnnexesHt", new BigDecimal("15000.00"));
         bc.put("montantHt", new BigDecimal("965000.00"));
         bc.put("montantTva", new BigDecimal("193000.00"));

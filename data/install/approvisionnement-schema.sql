@@ -118,6 +118,7 @@ CREATE TABLE famille_article (
     id SERIAL PRIMARY KEY,
     code VARCHAR(30) NOT NULL UNIQUE,
     libelle VARCHAR(150) NOT NULL,
+    arbitrage_dg_obligatoire boolean DEFAULT false NOT NULL,
     actif boolean DEFAULT true NOT NULL
 );
 
@@ -192,6 +193,8 @@ CREATE TABLE coordonnees_bancaires_tiers (
     date_debut date DEFAULT CURRENT_DATE NOT NULL,
     date_fin date,
     actif boolean DEFAULT true NOT NULL,
+    id_user_saisie integer REFERENCES "user"(id),
+    date_saisie TIMESTAMP DEFAULT now() NOT NULL,
     CONSTRAINT ck_rib_tiers_dates CHECK (date_fin IS NULL OR date_fin >= date_debut)
 );
 
@@ -275,12 +278,15 @@ INSERT INTO politique_appro (cle, valeur, description) VALUES
     ('min_proformas', '3', 'Nombre minimum de pro-formas par consultation (RG-CON-01)'),
     ('note_qualite_defaut', '12', 'Note qualité initiale /20 d''un fournisseur sans historique (RG-CON-03)'),
     ('poids_equilibre', '40/30/15/15', 'Poids par défaut Prix/Délai/Paiement/Qualité en % (RG-CON-04)'),
+    ('seuil_arbitrage_dg_ar', '500000', 'Montant HT (Ar) au-delà duquel l''arbitrage du DG est obligatoire ; jusqu''à ce seuil, le Responsable Appro peut arbitrer après avis Finance (RG-CON-10)'),
+    ('categories_arbitrage_dg', 'IMMOBILISATION', 'Catégories d''articles (séparées par virgule) exigeant l''arbitrage du DG quel que soit le montant (RG-CON-10)'),
     ('seuil_avenant_delai_jours', '15', 'Prolongation de délai (jours) jugée critique (RG-BC-06)'),
     ('plafond_surplus_reception_pct', '10', 'Plafond de surplus autorisable en réception en % (RG-REC-05)'),
     ('tolerance_prix_pct', '2', 'Tolérance écart prix unitaire 3-Way Match en % (RG-FAC-04)'),
     ('tolerance_qte_facture_pct', '0', 'Tolérance écart quantité facturée/acceptée en % (RG-FAC-04)'),
     ('seuil_ecart_inventaire_dg_ar', '500000', 'Seuil d''écart d''inventaire (Ar) exigeant le DG (RG-INV-04)'),
     ('preavis_echeance_facture_jours', '7', 'Préavis d''alerte échéance facture en jours (RG-PAY-05)'),
+    ('delai_separation_rib_paiement_jours', '30', 'Délai (jours) pendant lequel l''agent Finance ayant modifié un RIB ne peut pas payer ce fournisseur si un autre agent Finance existe (RG-DRT-A02)'),
     ('engagement_base', 'HT', 'Base de calcul de l''engagement budgétaire : HT ou TTC (RG-ENG-03)')
 ON CONFLICT (cle) DO NOTHING;
 
@@ -367,6 +373,7 @@ CREATE TABLE consultation (
     justification_derogation text,
     id_document_derogation integer REFERENCES document(id),
     motif_transmission_finance text,
+    exiger_arbitrage_dg boolean DEFAULT false NOT NULL,
     etat VARCHAR(30) DEFAULT 'OUVERTE' NOT NULL,
     date_creation TIMESTAMP DEFAULT now() NOT NULL,
     version integer DEFAULT 0 NOT NULL,

@@ -16,6 +16,9 @@ public class FamilleArticle {
     @Column(nullable = false, length = 150)
     private String libelle;
 
+    @Column(name = "arbitrage_dg_obligatoire", nullable = false)
+    private boolean arbitrageDgObligatoire = false;
+
     @Column(nullable = false)
     private boolean actif = true;
 
@@ -25,6 +28,8 @@ public class FamilleArticle {
     public void setCode(String code) { this.code = code; }
     public String getLibelle() { return libelle; }
     public void setLibelle(String libelle) { this.libelle = libelle; }
+    public boolean isArbitrageDgObligatoire() { return arbitrageDgObligatoire; }
+    public void setArbitrageDgObligatoire(boolean arbitrageDgObligatoire) { this.arbitrageDgObligatoire = arbitrageDgObligatoire; }
     public boolean isActif() { return actif; }
     public void setActif(boolean actif) { this.actif = actif; }
 }

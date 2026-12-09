@@ -1,5 +1,6 @@
 package s5.itu.projetgestion.service.approvisionnement.referentiel;
 
+import s5.itu.projetgestion.err.AccesRefuseException;
 import jakarta.persistence.criteria.Predicate;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -67,7 +68,11 @@ public class ArticleReferentielService {
 
     // --- DTOs ---
 
-    public record FamilleRequest(String code, String libelle, Boolean actif) {}
+    public record FamilleRequest(String code, String libelle, Boolean actif, Boolean arbitrageDgObligatoire) {
+        public FamilleRequest(String code, String libelle, Boolean actif) {
+            this(code, libelle, actif, null);
+        }
+    }
     public record UniteRequest(String code, String libelle, Boolean actif) {}
 
     public record ArticleRequest(
@@ -149,11 +154,20 @@ public class ArticleReferentielService {
         FamilleArticle f = new FamilleArticle();
         f.setCode(code);
         f.setLibelle(libelle);
+        f.setArbitrageDgObligatoire(Boolean.TRUE.equals(req.arbitrageDgObligatoire()));
         f.setActif(req.actif() == null || req.actif());
         return familleRepo.save(f);
     }
 
     public FamilleArticle modifierFamille(Integer id, FamilleRequest req) {
+        return modifierFamille(id, req, true);
+    }
+
+    /**
+     * RG-CON-10 : tout rédacteur du référentiel peut marquer une famille sensible, mais seuls le DG et la Finance
+     * peuvent retirer ce marquage (sinon un Acheteur pourrait le décocher le temps de sa consultation).
+     */
+    public FamilleArticle modifierFamille(Integer id, FamilleRequest req, boolean peutRetirerArbitrageDg) {
         if (req == null) throw new IllegalArgumentException("Données de famille requises.");
         FamilleArticle f = familleRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Famille introuvable : " + id));
@@ -164,6 +178,13 @@ public class ArticleReferentielService {
         }
         f.setCode(code);
         f.setLibelle(libelle);
+        if (req.arbitrageDgObligatoire() != null) {
+            if (f.isArbitrageDgObligatoire() && !req.arbitrageDgObligatoire() && !peutRetirerArbitrageDg) {
+                throw new AccesRefuseException(
+                        "Seuls le DG et la Finance peuvent retirer l'arbitrage DG obligatoire d'une famille (RG-CON-10).");
+            }
+            f.setArbitrageDgObligatoire(req.arbitrageDgObligatoire());
+        }
         if (req.actif() != null) f.setActif(req.actif());
         return familleRepo.save(f);
     }
@@ -317,6 +338,19 @@ public class ArticleReferentielService {
         // RG-REF-A02 : blocage du changement d'idUniteBase / valorisation / tracabilite si l'article est référencé
         boolean utilise = articleRepo.estUtilise(id);
         if (utilise) {
+            // RG-CON-10 : la catégorie pilote l'arbitrage DG et la nature budgétaire → figée une fois l'article utilisé
+            if (!Objects.equals(a.getCategorie(), categorie)) {
+                throw new IllegalStateException(
+                        "Impossible de modifier la catégorie : l'article est déjà utilisé dans des transactions (RG-REF-A02, RG-CON-10).");
+            }
+            // Sortir un article utilisé d'une famille sensible vers une famille non sensible contournerait le DG
+            if (!Objects.equals(a.getIdFamille(), famille.getId()) && !famille.isArbitrageDgObligatoire()) {
+                FamilleArticle ancienne = familleRepo.findById(a.getIdFamille()).orElse(null);
+                if (ancienne != null && ancienne.isArbitrageDgObligatoire()) {
+                    throw new IllegalStateException(
+                            "Impossible de sortir un article déjà utilisé d'une famille soumise à l'arbitrage DG (RG-CON-10).");
+                }
+            }
             if (!Objects.equals(a.getIdUniteBase(), uniteBase.getId())) {
                 throw new IllegalStateException(
                         "Impossible de modifier l'unité de base : l'article est déjà utilisé dans des transactions (RG-REF-A02).");

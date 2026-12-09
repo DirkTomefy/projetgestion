@@ -102,8 +102,8 @@ public class BudgetService implements BudgetApproPort {
         BigDecimal budgetValide = budgetParNature(idUnite, exercice, nature);
         String natureRetenue = nature;
         if (budgetValide == null && BudgetUnite.NATURE_INVEST.equals(nature)) {
+            natureRetenue = BudgetUnite.NATURE_APPRO;
             budgetValide = budgetParNature(idUnite, exercice, BudgetUnite.NATURE_APPRO);
-            if (budgetValide != null) natureRetenue = BudgetUnite.NATURE_APPRO;
         }
         BigDecimal engage = montantEngageAppro(idUnite, exercice, natureRetenue);
         BigDecimal disponible = budgetValide == null ? null : budgetValide.subtract(engage).setScale(2, RoundingMode.HALF_UP);

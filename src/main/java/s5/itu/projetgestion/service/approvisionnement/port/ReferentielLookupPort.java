@@ -20,6 +20,11 @@ public interface ReferentielLookupPort {
 
     String libelleDepot(Integer idDepot);
 
+    /** Vrai si la famille de l'article impose un arbitrage DG quel que soit le montant (RG-CON-10). */
+    default boolean familleExigeArbitrageDg(Integer idArticle) {
+        return false;
+    }
+
     record ArticleInfoDto(
             Integer id,
             String sku,

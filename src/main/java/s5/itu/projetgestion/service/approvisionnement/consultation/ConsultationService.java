@@ -1,5 +1,6 @@
 package s5.itu.projetgestion.service.approvisionnement.consultation;
 
+import s5.itu.projetgestion.err.AccesRefuseException;
 import jakarta.persistence.criteria.Predicate;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -128,8 +129,24 @@ public class ConsultationService {
             BigDecimal wPaiement,
             BigDecimal wQualite,
             List<Integer> idDaLignes,
-            List<LigneConsultationRequest> lignes
-    ) {}
+            List<LigneConsultationRequest> lignes,
+            Boolean exigerArbitrageDg
+    ) {
+        public CreerConsultationRequest(
+                String objet,
+                String mode,
+                String profil,
+                BigDecimal wPrix,
+                BigDecimal wDelai,
+                BigDecimal wPaiement,
+                BigDecimal wQualite,
+                List<Integer> idDaLignes,
+                List<LigneConsultationRequest> lignes) {
+            this(objet, mode, profil, wPrix, wDelai, wPaiement, wQualite, idDaLignes, lignes, null);
+        }
+    }
+
+    public record ArbitrageDgRequest(Boolean exiger, String motif) {}
 
     public record ProformaLigneRequest(
             Integer idConsultationLigne,
@@ -170,6 +187,7 @@ public class ConsultationService {
             String acheteur,
             String mode,
             String etat,
+            Boolean exigerArbitrageDg,
             long nbLignes,
             long nbProformas,
             LocalDateTime dateCreation
@@ -244,6 +262,8 @@ public class ConsultationService {
             Boolean derogation,
             String motifDerogation,
             String justificationDerogation,
+            Boolean exigerArbitrageDg,
+            BigDecimal seuilArbitrageDgAr,
             String etat,
             int minProformasRequis,
             LocalDateTime dateCreation,
@@ -337,6 +357,7 @@ public class ConsultationService {
                 nomUtilisateur(c.getIdAcheteur()),
                 c.getMode(),
                 c.getEtat(),
+                c.getExigerArbitrageDg(),
                 ligneRepo.countByIdConsultation(c.getId()),
                 proformaRepo.countByIdConsultation(c.getId()),
                 c.getDateCreation()
@@ -428,8 +449,10 @@ public class ConsultationService {
             throw new IllegalArgumentException("Impossible de déterminer le périmètre budgétaire de la consultation.");
         }
 
+        boolean exigeDg = Boolean.TRUE.equals(req.exigerArbitrageDg()) || objetExigeArbitrageDg(preparees, refPort);
+
         Consultation c = new Consultation();
-        c.setReference(compteurService.suivant("CON"));
+        c.setReference(compteurService.suivant("CF"));
         c.setObjet(req.objet().trim());
         c.setIdUniteImputation(uniteRef);
         c.setExercice(exerciceRef);
@@ -440,6 +463,7 @@ public class ConsultationService {
         c.setWDelai(poids.delai());
         c.setWPaiement(poids.paiement());
         c.setWQualite(poids.qualite());
+        c.setExigerArbitrageDg(exigeDg);
         c.setEtat(Consultation.ETAT_OUVERTE);
         c.setDateCreation(LocalDateTime.now());
         c = consultationRepo.save(c);
@@ -576,6 +600,43 @@ public class ConsultationService {
                 proformas.size() < minProformas,
                 classement
         );
+    }
+
+    /**
+     * RG-CON-10 : tout acteur habilité (Acheteur, Resp. Appro, Finance, DG) peut escalader une consultation vers
+     * l'arbitrage DG au vu de son objet. Lever l'escalade est réservé au DG, avec motif, avant la mise en attente DG,
+     * et jamais lorsqu'un article relève d'une catégorie ou famille sensible.
+     */
+    public ConsultationDetailDto definirExigerArbitrageDg(Integer idConsultation, boolean exiger, String motif, boolean parDg, Integer idUser) {
+        Consultation c = trouverConsultation(idConsultation);
+        if (Consultation.ETAT_ARBITREE.equals(c.getEtat())
+                || Consultation.ETAT_CLOTUREE.equals(c.getEtat())
+                || Consultation.ETAT_REJETEE.equals(c.getEtat())) {
+            throw new IllegalStateException("Impossible de modifier le niveau d'arbitrage d'une consultation à l'état " + c.getEtat() + ".");
+        }
+        if (!exiger) {
+            if (!parDg) {
+                throw new AccesRefuseException("Seul le DG peut lever l'exigence d'arbitrage DG (RG-CON-10).");
+            }
+            if (Consultation.ETAT_EN_ATTENTE_DG.equals(c.getEtat())) {
+                throw new IllegalStateException("La consultation est déjà en attente du DG : elle doit être arbitrée, renvoyée ou rejetée.");
+            }
+            if (motif == null || motif.isBlank()) {
+                throw new IllegalArgumentException("Le motif est obligatoire pour lever l'arbitrage DG.");
+            }
+            ReferentielLookupPort refPort = referentielPortProvider.getIfAvailable();
+            List<ConsultationLigne> clList = ligneRepo.findByIdConsultationOrderByIdAsc(c.getId());
+            if (articlesExigentArbitrageDg(clList.stream().map(ConsultationLigne::getIdArticle).toList(), refPort)) {
+                throw new IllegalStateException(
+                        "Impossible de lever l'arbitrage DG : au moins un article appartient à une catégorie ou famille sensible (RG-CON-10).");
+            }
+        }
+        c.setExigerArbitrageDg(exiger);
+        consultationRepo.save(c);
+        histoEtatService.tracer(TYPE_ENTITE, c.getId(), c.getEtat(), c.getEtat(), idUser, null,
+                (exiger ? "Arbitrage DG exigé (objet sensible)" : "Arbitrage DG facultatif sous seuil")
+                        + (motif != null && !motif.isBlank() ? " — " + motif.trim() : ""));
+        return toDetailDto(c);
     }
 
     // --- Helpers privés ---
@@ -917,6 +978,8 @@ public class ConsultationService {
                 c.getDerogation(),
                 c.getMotifDerogation(),
                 c.getJustificationDerogation(),
+                c.getExigerArbitrageDg(),
+                politiqueService.getDecimal("seuil_arbitrage_dg_ar", new BigDecimal("500000")),
                 c.getEtat(),
                 politiqueService.getEntier("min_proformas", 3),
                 c.getDateCreation(),
@@ -999,6 +1062,46 @@ public class ConsultationService {
         return userRepo.findById(idUser)
                 .map(u -> u.getNomComplet() != null ? u.getNomComplet() : u.getLogin())
                 .orElse("Utilisateur #" + idUser);
+    }
+
+    private boolean objetExigeArbitrageDg(List<LignePreparee> preparees, ReferentielLookupPort refPort) {
+        return articlesExigentArbitrageDg(
+                preparees.stream().map(lp -> lp.daLigne().idArticle()).toList(),
+                refPort);
+    }
+
+    /** Fail-closed : un article illisible ou un référentiel indisponible est traité comme sensible (arbitrage DG exigé). */
+    private boolean articlesExigentArbitrageDg(List<Integer> idsArticles, ReferentielLookupPort refPort) {
+        if (idsArticles == null || idsArticles.isEmpty()) return false;
+        if (refPort == null) return true;
+        Set<String> categoriesDg = categoriesArbitrageDg();
+        for (Integer idArt : idsArticles) {
+            if (idArt == null) continue;
+            try {
+                ReferentielLookupPort.ArticleInfoDto art = refPort.lireArticle(idArt);
+                if (art == null || art.categorie() == null
+                        || categoriesDg.contains(art.categorie().trim().toUpperCase(Locale.ROOT))
+                        || refPort.familleExigeArbitrageDg(idArt)) {
+                    return true;
+                }
+            } catch (RuntimeException e) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Set<String> categoriesArbitrageDg() {
+        String raw = politiqueService.getValeur("categories_arbitrage_dg");
+        if (raw == null || raw.isBlank()) {
+            return Set.of("IMMOBILISATION");
+        }
+        Set<String> set = new HashSet<>();
+        for (String part : raw.split(",")) {
+            String trimmed = part.trim().toUpperCase(Locale.ROOT);
+            if (!trimmed.isEmpty()) set.add(trimmed);
+        }
+        return set;
     }
 
     private record LignePreparee(DemandeAchatPort.LigneDaAAcheterDto daLigne, Integer idUnite, BigDecimal quantite) {}

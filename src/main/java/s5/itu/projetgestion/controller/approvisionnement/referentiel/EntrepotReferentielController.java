@@ -13,6 +13,10 @@ import s5.itu.projetgestion.service.approvisionnement.referentiel.EntrepotRefere
 @RequestMapping("/api/appro/referentiels")
 public class EntrepotReferentielController {
 
+    private static final String[] ROLES_LECTURE = {
+            Acces.ADMIN, Acces.DG, Acces.FINANCE, Acces.RESPONSABLE_APPRO,
+            Acces.ACHETEUR, Acces.MAGASINIER, Acces.CONTROLEUR_QUALITE
+    };
     private static final String[] ROLES_ECRITURE = {
             Acces.ADMIN, Acces.DG, Acces.RESPONSABLE_APPRO, Acces.MAGASINIER
     };
@@ -28,7 +32,7 @@ public class EntrepotReferentielController {
     @GetMapping("/entites-legales")
     public List<EntiteLegale> listerEntitesLegales(@RequestParam(required = false) Boolean actif,
                                                    HttpSession session) {
-        Acces.connecte(session);
+        Acces.exiger(session, ROLES_LECTURE);
         return service.listerEntitesLegales(actif);
     }
 
@@ -58,7 +62,7 @@ public class EntrepotReferentielController {
             @RequestParam(required = false) Integer idEntiteLegale,
             @RequestParam(required = false) Boolean actif,
             HttpSession session) {
-        Acces.connecte(session);
+        Acces.exiger(session, ROLES_LECTURE);
         return service.listerSites(idEntiteLegale, actif);
     }
 
@@ -90,7 +94,7 @@ public class EntrepotReferentielController {
             @RequestParam(required = false) Integer idSite,
             @RequestParam(required = false) Boolean actif,
             HttpSession session) {
-        Acces.connecte(session);
+        Acces.exiger(session, ROLES_LECTURE);
         return service.listerDepots(idSite, actif);
     }
 
@@ -123,7 +127,7 @@ public class EntrepotReferentielController {
             @RequestParam(required = false) String type,
             @RequestParam(required = false) Boolean actif,
             HttpSession session) {
-        Acces.connecte(session);
+        Acces.exiger(session, ROLES_LECTURE);
         return service.listerEmplacements(idDepot, type, actif);
     }
 
@@ -157,7 +161,7 @@ public class EntrepotReferentielController {
             @RequestParam(required = false) Integer idDepot,
             @RequestParam(required = false) Integer idArticle,
             HttpSession session) {
-        Acces.connecte(session);
+        Acces.exiger(session, ROLES_LECTURE);
         return service.listerSeuils(idDepot, idArticle);
     }
 

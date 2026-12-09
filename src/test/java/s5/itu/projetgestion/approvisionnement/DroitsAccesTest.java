@@ -103,6 +103,12 @@ class DroitsAccesTest {
 
     @Test
     void referentiels() throws Exception {
+        assertEquals(403, appel(get("/api/appro/referentiels/articles"), "Employe").getStatus());
+        assertEquals(200, appel(get("/api/appro/referentiels/articles"), "Acheteur").getStatus());
+        assertEquals(200, appel(get("/api/appro/referentiels/articles"), "Finance").getStatus());
+        assertEquals(403, appel(get("/api/appro/referentiels/depots"), "Employe").getStatus());
+        assertEquals(200, appel(get("/api/appro/referentiels/depots"), "Acheteur").getStatus());
+        assertEquals(200, appel(get("/api/appro/referentiels/depots"), "Finance").getStatus());
         assertEquals(403, appel(json(post("/api/appro/referentiels/articles")), "Magasinier").getStatus());
         assertNotEquals(403, appel(json(post("/api/appro/referentiels/articles")), "Acheteur").getStatus());
         assertEquals(403, appel(get("/api/appro/referentiels/fournisseurs"), "Employe").getStatus());
@@ -111,7 +117,9 @@ class DroitsAccesTest {
         assertEquals(403, appel(json(post("/api/appro/referentiels/entites-legales")), "Magasinier").getStatus());
         assertEquals(403, appel(json(post("/api/appro/referentiels/depots")), "Acheteur").getStatus());
         assertNotEquals(403, appel(json(post("/api/appro/referentiels/depots")), "Magasinier").getStatus());
-        assertEquals(403, appel(json(post("/api/appro/referentiels/fournisseurs/1/ribs")), "Acheteur").getStatus(), "RIB : Finance ou ADMIN");
+        assertEquals(403, appel(json(post("/api/appro/referentiels/fournisseurs/1/ribs")), "Acheteur").getStatus(), "RIB : Finance uniquement");
+        assertEquals(403, appel(json(post("/api/appro/referentiels/fournisseurs/1/ribs")), "ADMIN").getStatus(), "ADMIN technique exclu des RIB (RG-REF-A05)");
+        assertNotEquals(403, appel(json(post("/api/appro/referentiels/fournisseurs/1/ribs")), "Finance").getStatus(), "Finance autorisée sur les RIB");
     }
 
     @Test
@@ -126,6 +134,14 @@ class DroitsAccesTest {
     void politiqueApprovisionnement() throws Exception {
         assertEquals(403, appel(get("/api/appro/politique"), "Employe").getStatus());
         assertEquals(403, appel(json(put("/api/appro/politique/seuil_test")), "Acheteur").getStatus());
+        // Les paramètres qui encadrent l'arbitrage du DG ne sont modifiables que par le DG
+        assertEquals(403, appel(valeur(put("/api/appro/politique/seuil_arbitrage_dg_ar"), "900000000"), "Finance").getStatus());
+        assertEquals(403, appel(valeur(put("/api/appro/politique/categories_arbitrage_dg"), "SERVICE"), "ADMIN").getStatus());
+        // Valeurs contrôlées : nombre attendu, catégorie connue, poids de somme 100
+        assertEquals(400, appel(valeur(put("/api/appro/politique/seuil_arbitrage_dg_ar"), "abc"), "DG").getStatus());
+        assertEquals(400, appel(valeur(put("/api/appro/politique/categories_arbitrage_dg"), "IMMOBILISATIONS"), "DG").getStatus());
+        assertEquals(400, appel(valeur(put("/api/appro/politique/poids_equilibre"), "40/30/15/10"), "Finance").getStatus());
+        assertEquals(400, appel(valeur(put("/api/appro/politique/min_proformas"), ""), "Finance").getStatus());
     }
 
     // ------------------------------------------------------------------ utilitaires
@@ -140,6 +156,10 @@ class DroitsAccesTest {
         MockHttpSession session = new MockHttpSession();
         session.setAttribute(SessionKeys.CURRENT_USER, su);
         return mvc.perform(req.session(session)).andReturn().getResponse();
+    }
+
+    private static MockHttpServletRequestBuilder valeur(MockHttpServletRequestBuilder req, String valeur) {
+        return req.contentType(MediaType.APPLICATION_JSON).content("{\"valeur\":\"" + valeur + "\"}");
     }
 
     private static MockHttpServletRequestBuilder json(MockHttpServletRequestBuilder req) {

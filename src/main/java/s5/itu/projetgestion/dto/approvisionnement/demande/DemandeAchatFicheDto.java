@@ -52,7 +52,8 @@ public record DemandeAchatFicheDto(
             BigDecimal stockPhysiqueDisponible,
             BigDecimal stockReserve,
             BigDecimal stockNetDisponible,
-            boolean peutAnnuler
+            boolean peutAnnuler,
+            boolean peutServirStock
     ) {}
 
     public record HistoDto(
@@ -73,6 +74,7 @@ public record DemandeAchatFicheDto(
             boolean peutSoumettre,
             boolean peutValiderN1,
             boolean peutRefuserN1,
-            boolean peutAnnuler
+            boolean peutAnnuler,
+            boolean peutConfirmerReception
     ) {}
 }
