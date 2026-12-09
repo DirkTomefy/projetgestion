@@ -19,7 +19,7 @@ public class ContratRemuneration {
     @Column(name = "date_effet", nullable = false)
     private LocalDate dateEffet;
 
-    @Column(nullable = false)
+    @Column(nullable = false, columnDefinition = "numeric(15,2)")
     private Double salaire;
 
     @ManyToOne(fetch = FetchType.LAZY)

@@ -44,14 +44,16 @@ public interface NotificationRepository extends JpaRepository<Notification, Inte
             """)
     List<Integer> findIdsUtilisateursParPoste(@Param("idPoste") Integer idPoste);
 
-    /** Délégations en cours : [id du délégué, login du délégant] pour les délégants donnés. */
+    /** Délégations en cours sur un périmètre donné (ou TOUT). */
     @Query(nativeQuery = true, value = """
             SELECT d.id_user_delegue AS "idDelegue", u.login AS "delegant"
             FROM delegation d JOIN "user" u ON u.id = d.id_user_delegant
             WHERE d.id_user_delegant IN (:idsDelegants)
               AND CURRENT_DATE BETWEEN d.date_debut AND d.date_fin
+              AND d.perimetre IN ('TOUT', :perimetre)
             """)
-    List<DelegationRow> findDelegationsEnCours(@Param("idsDelegants") List<Integer> idsDelegants);
+    List<DelegationRow> findDelegationsEnCours(@Param("idsDelegants") List<Integer> idsDelegants,
+                                               @Param("perimetre") String perimetre);
 
     interface DelegationRow {
         Integer getIdDelegue();

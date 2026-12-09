@@ -244,6 +244,7 @@ public class ValidationService {
         List<Delegation> delegations = delegationRepository
                 .findByUserDelegueAndDateDebutLessThanEqualAndDateFinGreaterThanEqual(u, aujourdHui, aujourdHui);
         for (Delegation delegation : delegations) {
+            if (!delegation.couvre("RH")) continue;
             Poste posteDelegant = posteOuNull(delegation.getUserDelegant());
             for (WorkflowValidation etape : etapesActuelle) {
                 if (posteDelegant != null && etape.getPoste().getId().equals(posteDelegant.getId())) {

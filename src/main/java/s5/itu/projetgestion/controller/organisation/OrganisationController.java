@@ -72,14 +72,15 @@ public class OrganisationController {
     public List<PosteDetailDto> postes(@RequestParam(required = false) String etat, @RequestParam(required = false) String occupation,
                                        @RequestParam(required = false) Integer idUnite, @RequestParam(required = false) String q,
                                        HttpSession session) {
-        Acces.connecte(session);
-        return service.postes(etat, occupation, idUnite, q);
+        List<PosteDetailDto> postes = service.postes(etat, occupation, idUnite, q);
+        return Acces.estApproSeulement(Acces.connecte(session))
+                ? postes.stream().map(PosteDetailDto::sansSalaire).toList() : postes;
     }
 
     @GetMapping("/postes/{id}")
     public PosteDetailDto poste(@PathVariable Integer id, HttpSession session) {
-        Acces.connecte(session);
-        return service.poste(id);
+        PosteDetailDto poste = service.poste(id);
+        return Acces.estApproSeulement(Acces.connecte(session)) ? poste.sansSalaire() : poste;
     }
 
     @PostMapping("/postes")

@@ -55,7 +55,7 @@ public interface IndicateurRepository extends Repository<Employe, Integer> {
             """, nativeQuery = true)
     BigDecimal masseSalarialeMensuelle();
 
-    @Query(value = "SELECT COALESCE(SUM(montant), 0) FROM budget_unite WHERE exercice = :exercice", nativeQuery = true)
+    @Query(value = "SELECT COALESCE(SUM(montant), 0) FROM budget_unite WHERE exercice = :exercice AND nature = 'RH'", nativeQuery = true)
     BigDecimal budgetTotal(@Param("exercice") int exercice);
 
     @Query(value = "SELECT COUNT(*) FROM candidatures WHERE date_depot >= CURRENT_DATE - :jours", nativeQuery = true)
@@ -163,7 +163,7 @@ public interface IndicateurRepository extends Repository<Employe, Integer> {
                                     ORDER BY cr.date_effet DESC, cr.id DESC LIMIT 1) r ON TRUE
                      WHERE p.id_unite_orga = u.id AND c.statut_actuel IN ('CREE', 'VALIDE', 'SIGNE')
                        AND (a.date_fin IS NULL OR a.date_fin >= CURRENT_DATE)) AS "masseMensuelle",
-                   (SELECT b.montant FROM budget_unite b WHERE b.id_unite_orga = u.id AND b.exercice = :exercice) AS "budget",
+                   (SELECT b.montant FROM budget_unite b WHERE b.id_unite_orga = u.id AND b.exercice = :exercice AND b.nature = 'RH') AS "budget",
                    (SELECT COALESCE(SUM(be.budget_estime), 0) FROM besoin be
                      WHERE be.id_unite_orga = u.id AND be.etat_actuel IN ('EN_ATTENTE', 'OUVERT')) AS "besoinsEnCours"
             FROM unite_orga u

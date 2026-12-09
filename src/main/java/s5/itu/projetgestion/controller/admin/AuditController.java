@@ -25,12 +25,13 @@ public class AuditController {
 
     @GetMapping("/api/admin/audit")
     public List<JournalAudit> journal(@RequestParam(required = false) String q,
+                                      @RequestParam(required = false) String module,
                                       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate du,
                                       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate au,
                                       @RequestParam(required = false) String resultat,
                                       @RequestParam(defaultValue = "200") int limite,
                                       HttpSession session) {
         Acces.exiger(session, Acces.ADMIN, Acces.DG);
-        return service.rechercher(q, du, au, resultat, limite);
+        return service.rechercher(q, module, du, au, resultat, limite);
     }
 }

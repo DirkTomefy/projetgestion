@@ -36,7 +36,8 @@ public class PostesUtilisateurService {
         if (u == null) return postes;
         ajouter(postes, u.getIdEmploye());
         LocalDate j = LocalDate.now();
-        delegationRepo.findByUserDelegueAndDateDebutLessThanEqualAndDateFinGreaterThanEqual(u, j, j)
+        delegationRepo.findByUserDelegueAndDateDebutLessThanEqualAndDateFinGreaterThanEqual(u, j, j).stream()
+                .filter(d -> d.couvre("RH"))
                 .forEach(d -> ajouter(postes, d.getUserDelegant().getIdEmploye()));
         return postes;
     }

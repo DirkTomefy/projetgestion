@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<!--
+  Bon de commande fournisseur (Bloc A3 — P4). Rendu par PdfService.generer("appro/bon-commande", variables).
+  Variables attendues (contrat avec CommandeGenerationService, sprint 2) :
+    entreprise  : { raisonSociale, adresse, nif, stat }
+    bc          : { reference, versionContrat, dateCommande (LocalDate), dateLivraisonPrevue, conditionsPaiement (jours),
+                    uniteImputation, exercice, depot, adresseLivraison, acheteur, valideur,
+                    fraisAnnexesHt, montantHt, montantTva, montantTtc (BigDecimal), consultation (référence ou null) }
+    fournisseur : { raisonSociale, adresse, nif, stat, email, telephone }
+    lignes      : liste de { sku, libelle, unite, qteCommandee, prixUnitaireHt, tauxTva, montantHt }
+  XHTML strict : toutes les balises fermées (openhtmltopdf).
+-->
+<html xmlns:th="http://www.thymeleaf.org" lang="fr">
+<head>
+<meta charset="UTF-8" />
+<title th:text="'Bon de commande ' + ${bc.reference}">Bon de commande</title>
+<style>
+  @page { size: A4; margin: 16mm 14mm 18mm 14mm;
+          @bottom-center { content: "Page " counter(page) " / " counter(pages); font-size: 8pt; color: #777; } }
+  * { box-sizing: border-box; }
+  body { font-family: "Helvetica", "Arial", sans-serif; font-size: 9.5pt; color: #1a1a1a; margin: 0; }
+  table { border-collapse: collapse; width: 100%; }
+  .entete td { vertical-align: top; }
+  .societe .nom { font-size: 14pt; font-weight: bold; }
+  .titre { text-align: right; }
+  .titre h1 { font-size: 17pt; margin: 0; letter-spacing: 1px; text-transform: uppercase; }
+  .titre .ref { font-size: 11pt; font-weight: bold; margin-top: 4px; }
+  .muted { color: #666; }
+  .blocs { margin-top: 14px; }
+  .blocs td { width: 50%; vertical-align: top; padding: 0; }
+  .cadre { border: 1px solid #999; padding: 7px 9px; margin-right: 6px; min-height: 80px; }
+  .cadre.droite { margin-right: 0; margin-left: 6px; }
+  .cadre h2 { font-size: 8.5pt; text-transform: uppercase; letter-spacing: .6px; color: #555; margin: 0 0 4px; }
+  .infos { margin-top: 12px; }
+  .infos td { border: 1px solid #bbb; padding: 4px 6px; font-size: 8.5pt; }
+  .infos td.lib { background: #f1f1f1; width: 18%; font-weight: bold; }
+  .lignes { margin-top: 14px; }
+  .lignes th { background: #2b2b2b; color: #fff; font-size: 8.5pt; padding: 5px 6px; text-align: left; }
+  .lignes td { border-bottom: 1px solid #ddd; padding: 5px 6px; vertical-align: top; }
+  .lignes tr { page-break-inside: avoid; }
+  .num { text-align: right; white-space: nowrap; }
+  .totaux { width: 45%; margin-left: 55%; margin-top: 10px; }
+  .totaux td { padding: 4px 6px; border-bottom: 1px solid #ddd; }
+  .totaux tr.ttc td { font-weight: bold; font-size: 11pt; border-top: 2px solid #1a1a1a; border-bottom: none; }
+  .mentions { margin-top: 18px; font-size: 8pt; color: #444; }
+  .signatures { margin-top: 26px; page-break-inside: avoid; }
+  .signatures td { width: 50%; vertical-align: top; padding-right: 14px; }
+  .signatures .zone { border-top: 1px solid #555; margin-top: 46px; padding-top: 3px; font-size: 8.5pt; }
+</style>
+</head>
+<body>
+
+<table class="entete">
+  <tr>
+    <td class="societe">
+      <div class="nom" th:text="${entreprise.raisonSociale}">Entreprise</div>
+      <div th:text="${entreprise.adresse}">Adresse</div>
+      <div class="muted" th:if="${entreprise.nif != null}">NIF : <span th:text="${entreprise.nif}">—</span>
+        <span th:if="${entreprise.stat != null}"> · STAT : <span th:text="${entreprise.stat}">—</span></span></div>
+    </td>
+    <td class="titre">
+      <h1>Bon de commande</h1>
+      <div class="ref" th:text="${bc.reference}">BC-2026-0001</div>
+      <div class="muted" th:if="${bc.versionContrat != null and bc.versionContrat &gt; 1}"
+           th:text="'Version ' + ${bc.versionContrat} + ' (annule et remplace la précédente)'">Version 2</div>
+      <div th:text="'Date : ' + ${#temporals.format(bc.dateCommande, 'dd/MM/yyyy')}">Date</div>
+    </td>
+  </tr>
+</table>
+
+<table class="blocs">
+  <tr>
+    <td>
+      <div class="cadre">
+        <h2>Fournisseur</h2>
+        <div><b th:text="${fournisseur.raisonSociale}">Fournisseur</b></div>
+        <div th:text="${fournisseur.adresse}">Adresse</div>
+        <div class="muted" th:if="${fournisseur.nif != null}" th:text="'NIF : ' + ${fournisseur.nif}">NIF</div>
+        <div class="muted" th:if="${fournisseur.stat != null}" th:text="'STAT : ' + ${fournisseur.stat}">STAT</div>
+        <div class="muted" th:if="${fournisseur.email != null}" th:text="${fournisseur.email}">email</div>
+        <div class="muted" th:if="${fournisseur.telephone != null}" th:text="${fournisseur.telephone}">tél.</div>
+      </div>
+    </td>
+    <td>
+      <div class="cadre droite">
+        <h2>Livraison</h2>
+        <div><b th:text="${bc.depot}">Dépôt</b></div>
+        <div th:text="${bc.adresseLivraison}">Adresse de livraison</div>
+        <div th:if="${bc.dateLivraisonPrevue != null}"
+             th:text="'Livraison souhaitée le ' + ${#temporals.format(bc.dateLivraisonPrevue, 'dd/MM/yyyy')}">Date</div>
+      </div>
+    </td>
+  </tr>
+</table>
+
+<table class="infos">
+  <tr>
+    <td class="lib">Imputation</td><td th:text="${bc.uniteImputation} + ' — exercice ' + ${bc.exercice}">Unité</td>
+    <td class="lib">Paiement</td><td th:text="${bc.conditionsPaiement} + ' jours'">30 jours</td>
+  </tr>
+  <tr>
+    <td class="lib">Acheteur</td><td th:text="${bc.acheteur}">Acheteur</td>
+    <td class="lib">Consultation</td><td th:text="${bc.consultation != null ? bc.consultation : '—'}">CF</td>
+  </tr>
+</table>
+
+<table class="lignes">
+  <thead>
+    <tr>
+      <th style="width:4%">#</th>
+      <th style="width:14%">Réf.</th>
+      <th>Désignation</th>
+      <th class="num" style="width:11%">Qté</th>
+      <th style="width:8%">Unité</th>
+      <th class="num" style="width:13%">PU HT</th>
+      <th class="num" style="width:7%">TVA</th>
+      <th class="num" style="width:15%">Montant HT</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr th:each="l, it : ${lignes}">
+      <td th:text="${it.count}">1</td>
+      <td th:text="${l.sku}">SKU</td>
+      <td th:text="${l.libelle}">Article</td>
+      <td class="num" th:text="${#numbers.formatDecimal(l.qteCommandee, 1, 'WHITESPACE', 2, 'COMMA')}">0</td>
+      <td th:text="${l.unite}">u</td>
+      <td class="num" th:text="${#numbers.formatDecimal(l.prixUnitaireHt, 1, 'WHITESPACE', 2, 'COMMA')}">0</td>
+      <td class="num" th:text="${#numbers.formatDecimal(l.tauxTva, 1, 'WHITESPACE', 2, 'COMMA')} + ' %'">20 %</td>
+      <td class="num" th:text="${#numbers.formatDecimal(l.montantHt, 1, 'WHITESPACE', 2, 'COMMA')}">0</td>
+    </tr>
+  </tbody>
+</table>
+
+<table class="totaux">
+  <tr th:if="${bc.fraisAnnexesHt != null and bc.fraisAnnexesHt.signum() &gt; 0}">
+    <td>Frais annexes HT</td>
+    <td class="num" th:text="${#numbers.formatDecimal(bc.fraisAnnexesHt, 1, 'WHITESPACE', 2, 'COMMA')} + ' Ar'">0</td>
+  </tr>
+  <tr>
+    <td>Total HT</td>
+    <td class="num" th:text="${#numbers.formatDecimal(bc.montantHt, 1, 'WHITESPACE', 2, 'COMMA')} + ' Ar'">0</td>
+  </tr>
+  <tr>
+    <td>TVA</td>
+    <td class="num" th:text="${#numbers.formatDecimal(bc.montantTva, 1, 'WHITESPACE', 2, 'COMMA')} + ' Ar'">0</td>
+  </tr>
+  <tr class="ttc">
+    <td>Total TTC</td>
+    <td class="num" th:text="${#numbers.formatDecimal(bc.montantTtc, 1, 'WHITESPACE', 2, 'COMMA')} + ' Ar'">0</td>
+  </tr>
+</table>
+
+<div class="mentions">
+  <p>Merci de rappeler la référence <b th:text="${bc.reference}">BC</b> sur le bon de livraison et la facture.
+     Toute livraison non conforme (quantité, qualité, délai) pourra être refusée à la réception.
+     Les quantités livrées au-delà de la quantité commandée ne seront ni acceptées ni payées.</p>
+</div>
+
+<table class="signatures">
+  <tr>
+    <td>
+      <div class="zone">Pour l'entreprise — <span th:text="${bc.valideur != null ? bc.valideur : 'Responsable Approvisionnement'}">Valideur</span></div>
+    </td>
+    <td>
+      <div class="zone">Accusé de réception du fournisseur (date, cachet, signature)</div>
+    </td>
+  </tr>
+</table>
+
+</body>
+</html>

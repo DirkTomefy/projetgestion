@@ -37,6 +37,9 @@ public class Notification {
     @Column(name = "date_creation", nullable = false)
     private LocalDateTime dateCreation;
 
+    @Column(length = 30)
+    private String module = "RH";
+
     public Integer getId() {
         return id;
     }
@@ -91,6 +94,14 @@ public class Notification {
 
     public void setDateCreation(LocalDateTime dateCreation) {
         this.dateCreation = dateCreation;
+    }
+
+    public String getModule() {
+        return module;
+    }
+
+    public void setModule(String module) {
+        this.module = (module == null || module.isBlank()) ? "RH" : module;
     }
 
     @PrePersist

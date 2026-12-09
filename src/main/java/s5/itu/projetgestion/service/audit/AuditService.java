@@ -88,7 +88,13 @@ public class AuditService {
             new String[]{"POST", "/api/onboarding/taches/\\d+", "Tâche d'onboarding"},
             new String[]{"*", "/api/onboarding/modeles.*", "Modèle d'onboarding"},
             new String[]{"POST", "/api/delegations?", "Délégation de validation"},
-            new String[]{"POST", "/api/delegations?/\\d+/annuler", "Fin d'une délégation"}
+            new String[]{"POST", "/api/delegations?/\\d+/annuler", "Fin d'une délégation"},
+            new String[]{"*", "/api/appro/referentiels/.*", "Référentiels approvisionnement"},
+            new String[]{"*", "/api/appro/politique.*", "Politique d'approvisionnement"},
+            new String[]{"*", "/api/appro/demandes.*", "Demande d'achat"},
+            new String[]{"*", "/api/appro/consultations.*", "Consultation fournisseurs"},
+            new String[]{"*", "/api/appro/commandes.*", "Bon de commande"},
+            new String[]{"*", "/api/appro/stocks.*", "Mouvement de stock"}
     );
 
     /** Actions sans intérêt pour l'audit (lecture des notifications, aperçus). */
@@ -103,6 +109,13 @@ public class AuditService {
     /** Enregistré dans sa propre transaction : l'échec d'une action reste tracé. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void tracer(Integer idUser, String login, String methode, String chemin, int statut, String ip) {
+        tracer(idUser, login, methode, chemin, statut, ip,
+                chemin != null && chemin.startsWith("/api/appro/") ? "APPROVISIONNEMENT" : "RH", null, null, null);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void tracer(Integer idUser, String login, String methode, String chemin, int statut, String ip,
+                       String module, String typeEntite, Integer idEntite, String actionExplicite) {
         if (IGNORES.stream().anyMatch(chemin::matches)) return;
         try {
             JournalAudit j = new JournalAudit();
@@ -112,7 +125,11 @@ public class AuditService {
             j.setChemin(chemin.length() > 300 ? chemin.substring(0, 300) : chemin);
             j.setStatutHttp(statut);
             j.setAdresseIp(ip);
-            j.setAction(libelle(methode, chemin));
+            j.setModule(module == null || module.isBlank() ? "RH" : module);
+            j.setTypeEntite(typeEntite);
+            j.setIdEntite(idEntite);
+            String act = (actionExplicite != null && !actionExplicite.isBlank()) ? actionExplicite : libelle(methode, chemin);
+            j.setAction(act.length() > 200 ? act.substring(0, 200) : act);
             repo.save(j);
         } catch (RuntimeException e) {
             log.warn("Journal d'audit non enregistré pour {} {} : {}", methode, chemin, e.getMessage());
@@ -121,9 +138,15 @@ public class AuditService {
 
     @Transactional(readOnly = true)
     public List<JournalAudit> rechercher(String q, LocalDate du, LocalDate au, String resultat, int limite) {
+        return rechercher(q, null, du, au, resultat, limite);
+    }
+
+    @Transactional(readOnly = true)
+    public List<JournalAudit> rechercher(String q, String module, LocalDate du, LocalDate au, String resultat, int limite) {
         String texte = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
+        String mod = module == null ? "" : module.trim().toUpperCase(Locale.ROOT);
         int succes = "SUCCES".equalsIgnoreCase(resultat) ? 1 : "ECHEC".equalsIgnoreCase(resultat) ? 2 : 0;
-        return repo.rechercher(texte, du == null ? LocalDate.of(1970, 1, 1).atStartOfDay() : du.atStartOfDay(),
+        return repo.rechercher(texte, mod, du == null ? LocalDate.of(1970, 1, 1).atStartOfDay() : du.atStartOfDay(),
                 au == null ? LocalDate.of(3000, 1, 1).atStartOfDay() : au.plusDays(1).atStartOfDay(),
                 succes, PageRequest.of(0, Math.max(1, Math.min(limite, 1000))));
     }

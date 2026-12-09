@@ -43,14 +43,16 @@ public class BesoinController {
 
 
     @GetMapping("/api/besoin")
-    public List<BesoinResponse> list(){
+    public List<BesoinResponse> list(HttpSession session){
+        s5.itu.projetgestion.config.Acces.horsApproSeulement(session); // RG-DRT-A05
         return this.besoinService.findAll();
     }
 
     
 
     @GetMapping("/api/besoin/{id}")
-    public BesoinResponse show(@PathVariable Integer id){
+    public BesoinResponse show(@PathVariable Integer id, HttpSession session){
+        s5.itu.projetgestion.config.Acces.horsApproSeulement(session); // RG-DRT-A05
         try{
             return this.besoinService.fiche(id);
         }catch(Exception e){

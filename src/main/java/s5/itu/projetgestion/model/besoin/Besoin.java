@@ -40,7 +40,7 @@ public class Besoin {
     @Column(name = "etat_actuel", nullable = false, length = 20)
     private String etatActuel;
 
-    @Column
+    @Column(name = "budget_estime", columnDefinition = "numeric(15,2)")
     private Double budgetEstime;
 
     @Column(name = "precision_motif", length = 100)

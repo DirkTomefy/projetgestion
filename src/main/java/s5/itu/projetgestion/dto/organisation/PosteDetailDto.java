@@ -14,4 +14,11 @@ public record PosteDetailDto(
         Integer idEmploye, String occupant, String matricule, LocalDate depuis,
         BigDecimal salaireMin, BigDecimal salaireMax,
         List<OptionDto> subordonnes, String besoinReference, Integer idBesoin) {
+
+    /** Même fiche sans la fourchette salariale (comptes purement Approvisionnement, RG-DRT-A05). */
+    public PosteDetailDto sansSalaire() {
+        return new PosteDetailDto(id, code, libelle, etat, statutOccupation, idMetier, metier, idCategorie, categorie,
+                idEchelon, echelon, idUnite, unite, idSuperieur, superieur, idEmploye, occupant, matricule, depuis,
+                null, null, subordonnes, besoinReference, idBesoin);
+    }
 }

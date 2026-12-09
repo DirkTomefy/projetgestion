@@ -220,7 +220,8 @@ public class OnboardingService {
         if (u == null) return postes;
         ajouterPostes(postes, u.getIdEmploye());
         LocalDate j = LocalDate.now();
-        delegationRepo.findByUserDelegueAndDateDebutLessThanEqualAndDateFinGreaterThanEqual(u, j, j)
+        delegationRepo.findByUserDelegueAndDateDebutLessThanEqualAndDateFinGreaterThanEqual(u, j, j).stream()
+                .filter(dl -> dl.couvre("RH"))
                 .forEach(dl -> ajouterPostes(postes, dl.getUserDelegant().getIdEmploye()));
         return postes;
     }

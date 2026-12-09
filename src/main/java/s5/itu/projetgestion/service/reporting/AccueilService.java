@@ -70,7 +70,7 @@ public class AccueilService {
         LocalDate j = LocalDate.now();
         List<String> delegations = delegationRepo.findByUserDelegueAndDateDebutLessThanEqualAndDateFinGreaterThanEqual(u, j, j).stream()
                 .map(d -> (d.getUserDelegant().getNomComplet() == null ? d.getUserDelegant().getLogin() : d.getUserDelegant().getNomComplet())
-                        + " jusqu'au " + d.getDateFin().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")))
+                        + " (" + d.getPerimetre() + ") jusqu'au " + d.getDateFin().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")))
                 .toList();
         long inscriptions = su.hasRole("ADMIN") ? userRepo.countByStatut("EN_ATTENTE") : 0;
         return new AccueilDto(u.getNomComplet() != null ? u.getNomComplet() : u.getLogin(), su.getRoles(),
