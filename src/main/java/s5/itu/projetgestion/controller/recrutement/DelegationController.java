@@ -33,7 +33,9 @@ public class DelegationController {
     @PostMapping
     public ResponseEntity<String> deleguer(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateDebut,
                             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateFin,
-                        @RequestParam Integer delegue, HttpSession session ){
+                            @RequestParam Integer delegue,
+                            @RequestParam(defaultValue = "TOUT") String perimetre,
+                            HttpSession session ){
         SessionUser sessionUser = (SessionUser) session.getAttribute(SessionKeys.CURRENT_USER);
         if (sessionUser == null || sessionUser.getId() == null) {
             return ResponseEntity.status(401).body("Utilisateur non connecté");
@@ -48,6 +50,7 @@ public class DelegationController {
         delegation.setDateFin(dateFin);
         delegation.setUserDelegant(delegant);
         delegation.setUserDelegue(utilisateurDelegue);
+        delegation.setPerimetre(perimetre);
         try{
             this.delegationService.creerDelegation(delegation);
             return ResponseEntity.ok("Délégation enregistrée");

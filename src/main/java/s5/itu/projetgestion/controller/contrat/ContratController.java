@@ -33,12 +33,14 @@ public class ContratController {
     }
 
     @GetMapping("/employe/{idEmploye}")
-    public List<ContratDto> parEmploye(@PathVariable Integer idEmploye) {
+    public List<ContratDto> parEmploye(@PathVariable Integer idEmploye, HttpSession session) {
+        exigerRHouDG(session);
         return service.listerParEmploye(idEmploye);
     }
 
     @GetMapping("/{id:\\d+}")
-    public ContratDto fiche(@PathVariable Integer id) {
+    public ContratDto fiche(@PathVariable Integer id, HttpSession session) {
+        exigerRHouDG(session);
         return service.fiche(id);
     }
 
@@ -80,7 +82,8 @@ public class ContratController {
     }
 
     @GetMapping("/echeances")
-    public List<ContratDto> echeances(@RequestParam(defaultValue = "30") int jours) {
+    public List<ContratDto> echeances(@RequestParam(defaultValue = "30") int jours, HttpSession session) {
+        exigerRHouDG(session);
         return service.echeances(jours);
     }
 

@@ -27,6 +27,12 @@ public class JournalAudit {
     private Integer statutHttp;
     @Column(name = "adresse_ip", length = 60)
     private String adresseIp;
+    @Column(length = 30)
+    private String module = "RH";
+    @Column(name = "type_entite", length = 60)
+    private String typeEntite;
+    @Column(name = "id_entite")
+    private Integer idEntite;
 
     public Integer getId() { return id; }
     public LocalDateTime getDateAction() { return dateAction; }
@@ -45,4 +51,10 @@ public class JournalAudit {
     public void setStatutHttp(Integer statutHttp) { this.statutHttp = statutHttp; }
     public String getAdresseIp() { return adresseIp; }
     public void setAdresseIp(String adresseIp) { this.adresseIp = adresseIp; }
+    public String getModule() { return module; }
+    public void setModule(String module) { this.module = module; }
+    public String getTypeEntite() { return typeEntite; }
+    public void setTypeEntite(String typeEntite) { this.typeEntite = typeEntite; }
+    public Integer getIdEntite() { return idEntite; }
+    public void setIdEntite(Integer idEntite) { this.idEntite = idEntite; }
 }

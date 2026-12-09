@@ -1,0 +1,148 @@
+package s5.itu.projetgestion.approvisionnement;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.WebApplicationContext;
+import s5.itu.projetgestion.config.SessionKeys;
+import s5.itu.projetgestion.dto.auth.SessionUser;
+
+/**
+ * RG-DRT-A01 (contrôle serveur selon la matrice §2.2) et RG-DRT-A05 (cloisonnement RH des comptes Approvisionnement).
+ * Miroir front : frontgestion/src/utils/droits.js — toute évolution de droit se fait des deux côtés.
+ * Les écritures autorisées sont appelées avec un corps vide : on vérifie seulement qu'elles ne sont pas refusées (403).
+ */
+@SpringBootTest
+@Transactional
+class DroitsAccesTest {
+
+    @Autowired private WebApplicationContext wac;
+    private MockMvc mvc;
+
+    @BeforeEach
+    void init() {
+        mvc = MockMvcBuilders.webAppContextSetup(wac).build();
+    }
+
+    // ------------------------------------------------------------------ RG-DRT-A05
+
+    @Test
+    void compteApproSeulementNAccedePasAuxBesoinsRh() throws Exception {
+        for (String url : List.of("/api/besoins", "/api/besoins/1", "/api/besoin", "/api/besoin/1")) {
+            assertEquals(403, appel(get(url), "Acheteur").getStatus(), url);
+        }
+    }
+
+    @Test
+    void compteApproSeulementNeVoitAucunSalaireDePoste() throws Exception {
+        for (String url : List.of("/api/organisation/postes", "/api/organisation/postes/1")) {
+            MockHttpServletResponse r = appel(get(url), "Magasinier");
+            assertEquals(200, r.getStatus(), url);
+            String corps = r.getContentAsString();
+            assertFalse(corps.matches("(?s).*\"salaire(Min|Max)\":[0-9].*"), "Salaire exposé par " + url);
+        }
+    }
+
+    @Test
+    void autresDonneesRhRefuseesAuxComptesAppro() throws Exception {
+        for (String url : List.of("/api/rh/employes", "/api/rh/contrats/echeances", "/api/rh/offres-candidatures",
+                "/api/rh/propositions", "/api/finance/grilles", "/api/finance/budgets", "/api/reporting/tableau-de-bord",
+                "/api/onboarding", "/api/fiches-poste")) {
+            assertEquals(403, appel(get(url), "ResponsableAppro").getStatus(), url);
+        }
+    }
+
+    @Test
+    void lesSalariesGardentLeurAccesAuxBesoinsEtAuxGrilles() throws Exception {
+        assertEquals(200, appel(get("/api/besoins"), "Employe").getStatus());
+        assertTrue(appel(get("/api/organisation/postes/1"), "Employe").getContentAsString().contains("\"salaireMin\":6"));
+        // Un compte mixte (Approvisionnement + Employe) n'est pas « Approvisionnement seulement »
+        assertEquals(200, appel(get("/api/besoins"), "Acheteur", "Employe").getStatus());
+    }
+
+    // ------------------------------------------------------------------ RG-DRT-A01 : matrice Approvisionnement
+
+    @Test
+    void consultationsReserveesAuxAcheteursPourLaGestion() throws Exception {
+        assertEquals(403, appel(get("/api/appro/consultations"), "Magasinier").getStatus());
+        assertEquals(403, appel(get("/api/appro/consultations"), "Employe").getStatus());
+        assertEquals(200, appel(get("/api/appro/consultations"), "Finance").getStatus());
+        assertEquals(403, appel(json(post("/api/appro/consultations")), "ADMIN").getStatus(), "ADMIN technique ne consulte pas");
+        assertEquals(403, appel(json(post("/api/appro/consultations")), "Finance").getStatus());
+        assertNotEquals(403, appel(json(post("/api/appro/consultations")), "Acheteur").getStatus());
+    }
+
+    @Test
+    void stocksEtRepriseInitiale() throws Exception {
+        assertEquals(403, appel(get("/api/appro/stocks"), "Employe").getStatus());
+        assertEquals(200, appel(get("/api/appro/stocks"), "ControleurQualite").getStatus());
+        assertEquals(200, appel(get("/api/appro/mouvements"), "Finance").getStatus());
+        assertEquals(403, appel(json(post("/api/appro/stocks/entree-initiale")), "Acheteur").getStatus());
+        assertEquals(403, appel(json(post("/api/appro/stocks/entree-initiale")), "Magasinier").getStatus());
+        assertNotEquals(403, appel(json(post("/api/appro/stocks/entree-initiale")), "ResponsableAppro").getStatus());
+    }
+
+    @Test
+    void bonsDeCommandeEnLecture() throws Exception {
+        assertEquals(403, appel(get("/api/appro/commandes"), "Employe").getStatus());
+        assertEquals(403, appel(get("/api/appro/commandes"), "Manager").getStatus());
+        assertEquals(200, appel(get("/api/appro/commandes"), "Magasinier").getStatus());
+    }
+
+    @Test
+    void referentiels() throws Exception {
+        assertEquals(403, appel(json(post("/api/appro/referentiels/articles")), "Magasinier").getStatus());
+        assertNotEquals(403, appel(json(post("/api/appro/referentiels/articles")), "Acheteur").getStatus());
+        assertEquals(403, appel(get("/api/appro/referentiels/fournisseurs"), "Employe").getStatus());
+        assertEquals(200, appel(get("/api/appro/referentiels/fournisseurs"), "ControleurQualite").getStatus());
+        assertEquals(403, appel(json(post("/api/appro/referentiels/fournisseurs")), "Magasinier").getStatus());
+        assertEquals(403, appel(json(post("/api/appro/referentiels/entites-legales")), "Magasinier").getStatus());
+        assertEquals(403, appel(json(post("/api/appro/referentiels/depots")), "Acheteur").getStatus());
+        assertNotEquals(403, appel(json(post("/api/appro/referentiels/depots")), "Magasinier").getStatus());
+        assertEquals(403, appel(json(post("/api/appro/referentiels/fournisseurs/1/ribs")), "Acheteur").getStatus(), "RIB : Finance ou ADMIN");
+    }
+
+    @Test
+    void demandesDAchat() throws Exception {
+        assertEquals(200, appel(get("/api/appro/demandes"), "Employe").getStatus());
+        assertEquals(200, appel(get("/api/appro/demandes?onglet=toutes"), "Employe").getStatus());
+        assertEquals(403, appel(get("/api/appro/demandes?onglet=a-traiter"), "Employe").getStatus());
+        assertEquals(200, appel(get("/api/appro/demandes?onglet=a-traiter"), "Magasinier").getStatus());
+    }
+
+    @Test
+    void politiqueApprovisionnement() throws Exception {
+        assertEquals(403, appel(get("/api/appro/politique"), "Employe").getStatus());
+        assertEquals(403, appel(json(put("/api/appro/politique/seuil_test")), "Acheteur").getStatus());
+    }
+
+    // ------------------------------------------------------------------ utilitaires
+
+    private MockHttpServletResponse appel(MockHttpServletRequestBuilder req, String... roles) throws Exception {
+        SessionUser su = new SessionUser();
+        su.setId(10);
+        su.setLogin("test.droits");
+        su.setIdEmploye(11);
+        su.setNomComplet("Test droits");
+        su.setRoles(List.of(roles));
+        MockHttpSession session = new MockHttpSession();
+        session.setAttribute(SessionKeys.CURRENT_USER, su);
+        return mvc.perform(req.session(session)).andReturn().getResponse();
+    }
+
+    private static MockHttpServletRequestBuilder json(MockHttpServletRequestBuilder req) {
+        return req.contentType(MediaType.APPLICATION_JSON).content("{}");
+    }
+}

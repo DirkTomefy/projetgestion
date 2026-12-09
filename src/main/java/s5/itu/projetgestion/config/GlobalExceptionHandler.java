@@ -2,14 +2,17 @@ package s5.itu.projetgestion.config;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import jakarta.persistence.OptimisticLockException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -41,6 +44,16 @@ public class GlobalExceptionHandler {
     @ExceptionHandler({ProjetgestionException.class, IllegalArgumentException.class, IllegalStateException.class})
     public ResponseEntity<Map<String, Object>> regle(RuntimeException e) {
         return reponse(e instanceof IllegalStateException ? HttpStatus.CONFLICT : HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+
+    @ExceptionHandler({ObjectOptimisticLockingFailureException.class, OptimisticLockException.class})
+    public ResponseEntity<Map<String, Object>> conflitVersion(Exception e) {
+        return reponse(HttpStatus.CONFLICT, "Conflit de modification concurrente : les données ont changé, veuillez recharger.");
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<Map<String, Object>> integrite(DataIntegrityViolationException e) {
+        return reponse(HttpStatus.CONFLICT, "Opération refusée : contrainte d'unicité ou d'intégrité violée.");
     }
 
     @ExceptionHandler(ResponseStatusException.class)

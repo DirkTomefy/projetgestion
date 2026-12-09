@@ -67,9 +67,11 @@ public class FinanceController {
     }
 
     @GetMapping("/budgets")
-    public List<BudgetDto> budgets(@RequestParam(required = false) Integer exercice, HttpSession session) {
+    public List<BudgetDto> budgets(@RequestParam(required = false) Integer exercice,
+                                   @RequestParam(required = false) String nature,
+                                   HttpSession session) {
         lecture(session);
-        return budgetService.lister(exercice);
+        return budgetService.lister(exercice, nature);
     }
 
     @PostMapping("/budgets")

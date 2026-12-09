@@ -36,17 +36,27 @@ public class DelegationService {
                 || delegation.getDateFin().isBefore(delegation.getDateDebut())) {
             throw new IllegalArgumentException("La période de délégation est invalide");
         }
+        String p = (delegation.getPerimetre() == null || delegation.getPerimetre().isBlank())
+                ? Delegation.PERIMETRE_TOUT : delegation.getPerimetre().trim().toUpperCase();
+        if (!java.util.Set.of(Delegation.PERIMETRE_TOUT, Delegation.PERIMETRE_RH,
+                Delegation.PERIMETRE_APPRO, Delegation.PERIMETRE_FINANCE).contains(p)) {
+            throw new IllegalArgumentException("Périmètre de délégation invalide : " + p);
+        }
+        delegation.setPerimetre(p);
         boolean chevauchement = delegationRepository
                 .findByUserDelegantAndDateDebutLessThanEqualAndDateFinGreaterThanEqual(
                         delegation.getUserDelegant(), delegation.getDateFin(), delegation.getDateDebut())
                 .stream()
-                .anyMatch(existante -> !Objects.equals(existante.getId(), delegation.getId()));
+                .filter(existante -> !Objects.equals(existante.getId(), delegation.getId()))
+                .anyMatch(existante -> Delegation.PERIMETRE_TOUT.equals(p)
+                        || Delegation.PERIMETRE_TOUT.equals(existante.getPerimetre())
+                        || p.equals(existante.getPerimetre()));
         if (chevauchement) {
-            throw new IllegalArgumentException("Deux délégations du même valideur ne peuvent pas se chevaucher");
+            throw new IllegalArgumentException("Deux délégations du même valideur sur un périmètre identique (ou TOUT) ne peuvent pas se chevaucher");
         }
         Delegation enregistree = this.delegationRepository.save(delegation);
         notificationService.notifier(delegation.getUserDelegue().getId(), "DELEGATION",
-                nom(delegation.getUserDelegant()) + " vous délègue ses validations du " + jour(delegation.getDateDebut())
+                nom(delegation.getUserDelegant()) + " vous délègue ses validations (" + p + ") du " + jour(delegation.getDateDebut())
                         + " au " + jour(delegation.getDateFin()), "/delegations");
         return enregistree;
     }
@@ -58,7 +68,8 @@ public class DelegationService {
         return delegationRepository.rechercher(idUser == null ? 0 : idUser).stream().map(d -> new s5.itu.projetgestion.dto.recrutement.DelegationDto(
                 d.getId(), d.getUserDelegant().getId(), nom(d.getUserDelegant()), d.getUserDelegue().getId(), nom(d.getUserDelegue()),
                 d.getDateDebut(), d.getDateFin(),
-                d.getDateDebut().isAfter(j) ? "A_VENIR" : d.getDateFin().isBefore(j) ? "TERMINEE" : "EN_COURS")).toList();
+                d.getDateDebut().isAfter(j) ? "A_VENIR" : d.getDateFin().isBefore(j) ? "TERMINEE" : "EN_COURS",
+                d.getPerimetre())).toList();
     }
 
     /** Fin anticipée par le délégant (ou la RH) : supprimée si elle n'a pas commencé, sinon arrêtée hier. */

@@ -56,13 +56,19 @@ public class NotificationService {
 
     // ------------------------------------------------------------------ envoi
 
-    /** Une notification pour un utilisateur. */
+    /** Une notification pour un utilisateur (module RH par défaut). */
     public Notification notifier(Integer idUtilisateur, String type, String message, String lien) {
+        return notifierModule(idUtilisateur, "RH", type, message, lien);
+    }
+
+    /** Une notification pour un utilisateur sur un module explicite (RH ou APPROVISIONNEMENT). */
+    public Notification notifierModule(Integer idUtilisateur, String module, String type, String message, String lien) {
         if (idUtilisateur == null) throw new IllegalArgumentException("Destinataire de notification manquant");
         if (type == null || type.isBlank()) throw new IllegalArgumentException("Type de notification manquant");
         if (message == null || message.isBlank()) throw new IllegalArgumentException("Message de notification manquant");
         Notification n = new Notification();
         n.setUtilisateur(userRepo.getReferenceById(idUtilisateur));
+        n.setModule(module);
         n.setType(type.trim());
         n.setMessage(couper(message.trim(), MESSAGE_MAX));
         n.setLien(lien == null || lien.isBlank() ? null : couper(lien.trim(), LIEN_MAX));
@@ -72,28 +78,41 @@ public class NotificationService {
 
     /** Une notification pour chaque utilisateur. Retourne le nombre de notifications créées. */
     public int notifier(Iterable<Integer> idsUtilisateurs, String type, String message, String lien) {
+        return notifierModule(idsUtilisateurs, "RH", type, message, lien);
+    }
+
+    public int notifierModule(Iterable<Integer> idsUtilisateurs, String module, String type, String message, String lien) {
         Set<Integer> ids = new LinkedHashSet<>();
         idsUtilisateurs.forEach(ids::add);
-        ids.forEach(id -> notifier(id, type, message, lien));
+        ids.forEach(id -> notifierModule(id, module, type, message, lien));
         return ids.size();
     }
 
     /** Tous les utilisateurs d'un rôle (ex. "RH"). */
     public int notifierRole(String role, String type, String message, String lien) {
-        return notifier(notificationRepo.findIdsUtilisateursParRole(role), type, message, lien);
+        return notifierRoleModule(role, "RH", type, message, lien);
+    }
+
+    public int notifierRoleModule(String role, String module, String type, String message, String lien) {
+        return notifierModule(notificationRepo.findIdsUtilisateursParRole(role), module, type, message, lien);
     }
 
     /**
      * Les occupants actuels d'un poste (affectation en cours), et leurs délégués pendant une délégation en cours
-     * (message suffixé « par délégation de … »).
+     * sur le périmètre RH (ou TOUT).
      */
     public int notifierPoste(Integer idPoste, String type, String message, String lien) {
+        return notifierPoste(idPoste, "RH", "RH", type, message, lien);
+    }
+
+    public int notifierPoste(Integer idPoste, String perimetreDelegation, String module,
+                             String type, String message, String lien) {
         List<Integer> titulaires = notificationRepo.findIdsUtilisateursParPoste(idPoste);
-        int nb = notifier(titulaires, type, message, lien);
+        int nb = notifierModule(titulaires, module, type, message, lien);
         if (!titulaires.isEmpty()) {
-            for (NotificationRepository.DelegationRow d : notificationRepo.findDelegationsEnCours(titulaires)) {
+            for (NotificationRepository.DelegationRow d : notificationRepo.findDelegationsEnCours(titulaires, perimetreDelegation)) {
                 if (titulaires.contains(d.getIdDelegue())) continue;
-                notifier(d.getIdDelegue(), type, message + " (par délégation de " + d.getDelegant() + ")", lien);
+                notifierModule(d.getIdDelegue(), module, type, message + " (par délégation de " + d.getDelegant() + ")", lien);
                 nb++;
             }
         }

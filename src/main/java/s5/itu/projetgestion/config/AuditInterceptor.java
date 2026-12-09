@@ -37,8 +37,12 @@ public class AuditInterceptor implements HandlerInterceptor {
         String chemin = request.getRequestURI().substring(request.getContextPath().length());
         String ip = request.getHeader("X-Forwarded-For");
         if (ip == null || ip.isBlank()) ip = request.getRemoteAddr();
+        String module = chemin.startsWith("/api/appro/") ? "APPROVISIONNEMENT" : "RH";
+        String typeEntite = (String) request.getAttribute(AuditContext.ATTR_TYPE_ENTITE);
+        Integer idEntite = (Integer) request.getAttribute(AuditContext.ATTR_ID_ENTITE);
+        String actionExplicite = (String) request.getAttribute(AuditContext.ATTR_ACTION);
         auditService.tracer(u == null ? null : u.getId(), u == null ? loginTente(request) : u.getLogin(),
-                request.getMethod(), chemin, response.getStatus(), ip);
+                request.getMethod(), chemin, response.getStatus(), ip, module, typeEntite, idEntite, actionExplicite);
     }
 
     private static boolean estModification(HttpServletRequest request) {

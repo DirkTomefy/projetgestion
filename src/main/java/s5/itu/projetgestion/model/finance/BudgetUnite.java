@@ -18,6 +18,9 @@ public class BudgetUnite {
     public static final String A_VALIDER = "A_VALIDER";
     public static final String VALIDE = "VALIDE";
     public static final String REFUSE = "REFUSE";
+    public static final String NATURE_RH = "RH";
+    public static final String NATURE_APPRO = "APPROVISIONNEMENT";
+    public static final String NATURE_INVEST = "INVESTISSEMENT";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -30,10 +33,13 @@ public class BudgetUnite {
     @Column
     private Integer exercice;
 
-    @Column
+    @Column(nullable = false, length = 30)
+    private String nature = NATURE_RH;
+
+    @Column(columnDefinition = "numeric(15,2)")
     private Double montant;
 
-    @Column(name = "montant_propose")
+    @Column(name = "montant_propose", columnDefinition = "numeric(18,2)")
     private Double montantPropose;
 
     @Column(nullable = false, length = 20)
@@ -59,6 +65,8 @@ public class BudgetUnite {
     public void setUniteOrga(UniteOrga uniteOrga) { this.uniteOrga = uniteOrga; }
     public Integer getExercice() { return exercice; }
     public void setExercice(Integer exercice) { this.exercice = exercice; }
+    public String getNature() { return nature; }
+    public void setNature(String nature) { this.nature = nature; }
     public Double getMontant() { return montant; }
     public void setMontant(Double montant) { this.montant = montant; }
     public Double getMontantPropose() { return montantPropose; }

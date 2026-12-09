@@ -20,9 +20,9 @@ public class GrilleSalarialeDetail {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "id_echelon", nullable = false)
     private EchelonMetier echelon;
-    @Column(name = "montant_min", nullable = false)
+    @Column(name = "montant_min", nullable = false, columnDefinition = "numeric(15,2)")
     private Double montantMin;
-    @Column(name = "montant_max", nullable = false)
+    @Column(name = "montant_max", nullable = false, columnDefinition = "numeric(15,2)")
     private Double montantMax;
 
     public Integer getId() {
