@@ -115,6 +115,8 @@ public class AuditService {
             new String[]{"*", "/api/appro/inventaires.*", "Inventaire"},
             new String[]{"*", "/api/appro/immobilisations.*", "Immobilisation"},
             new String[]{"*", "/api/appro/mouvements.*", "Mouvement de stock"},
+            new String[]{"POST", "/api/appro/stocks/transfert", "Transfert de stock"},
+            new String[]{"POST", "/api/appro/stocks/rebut", "Mise au rebut"},
             new String[]{"*", "/api/appro/stocks.*", "Mouvement de stock"}
     );
 

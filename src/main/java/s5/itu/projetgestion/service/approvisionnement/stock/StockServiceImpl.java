@@ -444,9 +444,11 @@ public class StockServiceImpl implements StockService {
         Map<Integer, String[]> articlesMap = chargerArticles(rows);
         Map<Integer, String> emplacementsMap = chargerEmplacements(rows);
         Map<Integer, String> usersMap = chargerUsers(rows);
+        Map<String, OrigineDocDto> origines = chargerOrigines(rows);
 
         List<MouvementStockDto> dtos = rows.stream().map(m -> {
             String[] artInfo = articlesMap.getOrDefault(m.getIdArticle(), new String[]{"#" + m.getIdArticle(), ""});
+            OrigineDocDto doc = origines.get(m.getTypeOrigine() + ":" + m.getIdOrigine());
             return new MouvementStockDto(
                     m.getId(),
                     m.getReference(),
@@ -467,11 +469,51 @@ public class StockServiceImpl implements StockService {
                     m.getMotif(),
                     m.getIdUser(),
                     usersMap.getOrDefault(m.getIdUser(), "#" + m.getIdUser()),
-                    m.getDateMouvement()
+                    m.getDateMouvement(),
+                    doc == null ? null : doc.type(),
+                    doc == null ? null : doc.id(),
+                    doc == null ? null : doc.reference()
             );
         }).toList();
 
         return new PageMouvementsDto(dtos, p.getNumber(), p.getSize(), p.getTotalElements(), p.getTotalPages());
+    }
+
+    /**
+     * Résout le document d'origine de chaque mouvement de la page, par type (une requête par type présent) :
+     * DEMANDE_ACHAT → id_origine est une ligne de DA ; RECEPTION → la réception ; REQUALIFICATION → une ligne
+     * de réception ; BON_RETOUR → le bon de retour ; INVENTAIRE → l'inventaire. Clé : "TYPE:id_origine".
+     */
+    private Map<String, OrigineDocDto> chargerOrigines(List<MouvementStock> rows) {
+        Map<String, java.util.Set<Integer>> parType = new java.util.HashMap<>();
+        for (MouvementStock m : rows) {
+            if (m.getIdOrigine() != null && m.getIdOrigine() > 0) {
+                parType.computeIfAbsent(m.getTypeOrigine(), k -> new java.util.LinkedHashSet<>()).add(m.getIdOrigine());
+            }
+        }
+        Map<String, OrigineDocDto> res = new java.util.HashMap<>();
+        parType.forEach((type, ids) -> {
+            String sql = switch (type) {
+                case "DEMANDE_ACHAT" -> "SELECT dal.id AS cle, da.id, da.reference FROM demande_achat_ligne dal "
+                        + "JOIN demande_achat da ON da.id = dal.id_da WHERE dal.id = ANY(?)";
+                case "RECEPTION" -> "SELECT id AS cle, id, reference FROM reception WHERE id = ANY(?)";
+                case "REQUALIFICATION" -> "SELECT rl.id AS cle, r.id, r.reference FROM reception_ligne rl "
+                        + "JOIN reception r ON r.id = rl.id_reception WHERE rl.id = ANY(?)";
+                case "BON_RETOUR" -> "SELECT id AS cle, id, reference FROM bon_retour WHERE id = ANY(?)";
+                case "INVENTAIRE" -> "SELECT id AS cle, id, reference FROM inventaire WHERE id = ANY(?)";
+                default -> null;
+            };
+            if (sql == null) return;
+            String typeDoc = "REQUALIFICATION".equals(type) ? "RECEPTION" : type;
+            jdbc.query(con -> {
+                var ps = con.prepareStatement(sql);
+                ps.setArray(1, con.createArrayOf("integer", ids.toArray()));
+                return ps;
+            }, rs -> {
+                res.put(type + ":" + rs.getInt("cle"), new OrigineDocDto(typeDoc, rs.getInt("id"), rs.getString("reference")));
+            });
+        });
+        return res;
     }
 
     @Transactional(readOnly = true)
@@ -842,8 +884,15 @@ public class StockServiceImpl implements StockService {
             String motif,
             Integer idUser,
             String auteurLogin,
-            LocalDateTime dateMouvement
+            LocalDateTime dateMouvement,
+            /** Document à ouvrir : DEMANDE_ACHAT, RECEPTION, BON_RETOUR, INVENTAIRE ; null si aucun (reprise, transfert, rebut). */
+            String origineDocType,
+            Integer origineDocId,
+            String origineDocReference
     ) {}
+
+    /** Document d'origine d'un mouvement, résolu à partir de (type_origine, id_origine). */
+    public record OrigineDocDto(String type, Integer id, String reference) {}
 
     public record PageMouvementsDto(
             List<MouvementStockDto> content,
