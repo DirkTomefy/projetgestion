@@ -8,7 +8,8 @@ public record FormulaireDaOptionsDto(
         boolean peutCreerMatierePremiere,
         List<UniteOption> unitesOrga,
         List<DepotOption> depots,
-        List<ArticleOption> articles
+        List<ArticleOption> articles,
+        boolean peutChoisirImputation
 ) {
     public record UniteOption(Integer id, String code, String libelle, String type, String uniteMere) {}
 
