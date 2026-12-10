@@ -32,6 +32,8 @@ import s5.itu.projetgestion.service.approvisionnement.port.PolitiqueApproService
 import s5.itu.projetgestion.service.approvisionnement.port.ReferentielLookupPort;
 import s5.itu.projetgestion.service.approvisionnement.port.ReferentielLookupPort.ArticleInfoDto;
 import s5.itu.projetgestion.service.approvisionnement.port.StockService;
+import s5.itu.projetgestion.service.approvisionnement.commande.EngagementAchatService;
+import s5.itu.projetgestion.service.notification.NotificationService;
 
 /**
  * Bloc A3 — P4 : réceptions fournisseur (RG-REC-01..09).
@@ -42,7 +44,11 @@ import s5.itu.projetgestion.service.approvisionnement.port.StockService;
  *   <li>validation idempotente : @Version de la réception + garde stock_impacte false → true, lignes de BC verrouillées
  *       (FOR UPDATE) pour que deux réceptions concurrentes ne dépassent pas ensemble la quantité commandée ;</li>
  *   <li>acceptée → DISPONIBLE au prix BC ; refusée → QUARANTAINE à coût nul ; SERVICE = « service fait » sans mouvement ;
- *       IMMOBILISATION → une fiche par unité acceptée (C6).</li>
+ *       IMMOBILISATION → une fiche par unité acceptée (C6) ;</li>
+ *   <li>contrôle qualité facultatif : une réception en CONTROLE_QUALITE n'est validée que par un contrôleur qualité
+ *       distinct du magasinier ;</li>
+ *   <li>RG-REC-08 : requalification QUARANTAINE → DISPONIBLE au prix BC (C2), cumul accepté et engagé mis à jour ;</li>
+ *   <li>la note qualité du fournisseur est recalculée à chaque validation / requalification.</li>
  * </ul>
  */
 @Service
@@ -70,11 +76,15 @@ public class ReceptionService {
     private final PolitiqueApproService politique;
     private final HistoEtatService histoEtat;
     private final ObjectProvider<ImmobilisationPort> immobilisation;
+    private final EngagementAchatService engagement;
+    private final QualiteFournisseurService qualite;
+    private final ObjectProvider<NotificationService> notifications;
 
     public ReceptionService(ReceptionRepository receptionRepo, ReceptionLigneRepository ligneRepo, JdbcTemplate jdbc,
                             StockService stock, ReferentielLookupPort referentiel, CompteurReferenceService compteur,
                             PolitiqueApproService politique, HistoEtatService histoEtat,
-                            ObjectProvider<ImmobilisationPort> immobilisation) {
+                            ObjectProvider<ImmobilisationPort> immobilisation, EngagementAchatService engagement,
+                            QualiteFournisseurService qualite, ObjectProvider<NotificationService> notifications) {
         this.receptionRepo = receptionRepo;
         this.ligneRepo = ligneRepo;
         this.jdbc = jdbc;
@@ -84,6 +94,9 @@ public class ReceptionService {
         this.politique = politique;
         this.histoEtat = histoEtat;
         this.immobilisation = immobilisation;
+        this.engagement = engagement;
+        this.qualite = qualite;
+        this.notifications = notifications;
     }
 
     // ------------------------------------------------------------------ DTO
@@ -106,7 +119,21 @@ public class ReceptionService {
                                     BigDecimal qteRefusee, BigDecimal qteRequalifiee, BigDecimal qteRetournee,
                                     String numeroLot, LocalDate dateExpiration, String motifRefus) {}
 
-    public record ReceptionFicheDto(ReceptionResumeDto entete, String motifSurplus, List<ReceptionLigneDto> lignes) {}
+    public record ActionsReceptionDto(boolean peutModifier, boolean peutEnvoyerAuControle, boolean peutValider,
+                                      boolean peutAnnuler, boolean peutRequalifier, boolean peutReclamer,
+                                      boolean peutRetourner) {}
+
+    public record ReceptionFicheDto(ReceptionResumeDto entete, String motifSurplus, List<ReceptionLigneDto> lignes,
+                                    ActionsReceptionDto actions) {}
+
+    public record RequalificationRequest(BigDecimal quantite, String motif) {}
+
+    public record LignePreparationDto(Integer idBcLigne, Integer idArticle, String sku, String article, String categorie,
+                                      String tracabilite, String unite, BigDecimal qteCommandee,
+                                      BigDecimal qteAccepteeCumulee, BigDecimal reliquat, BigDecimal prixUnitaireHt) {}
+
+    public record PreparationDto(Integer idBc, String referenceBc, String etatBc, String fournisseur, Integer idDepot,
+                                 String depot, BigDecimal plafondSurplusPct, List<LignePreparationDto> lignes) {}
 
     public record PageReceptionDto(List<ReceptionResumeDto> content, int page, int size, long totalElements,
                                    int totalPages) {}
@@ -159,21 +186,7 @@ public class ReceptionService {
         r.setIdMagasinier(su.getId());
         r = receptionRepo.saveAndFlush(r);
         for (LigneRequest l : req.lignes()) {
-            Map<String, Object> bcl = lignesBc.get(l.idBcLigne());
-            ReceptionLigne rl = new ReceptionLigne();
-            rl.setIdReception(r.getId());
-            rl.setIdBcLigne(l.idBcLigne());
-            rl.setIdArticle((Integer) bcl.get("id_article"));
-            rl.setIdUnite((Integer) bcl.get("id_unite"));
-            rl.setQteBl(q4(l.qteBl() == null ? l.qteRecue() : l.qteBl()));
-            rl.setQteRecue(q4(l.qteRecue()));
-            rl.setQteAcceptee(q4(l.qteAcceptee()));
-            rl.setQteRefusee(q4(l.qteRefusee()));
-            rl.setNumeroLot(vide(l.numeroLot()));
-            rl.setDateExpiration(l.dateExpiration());
-            rl.setNumerosSerie(vide(l.numerosSerie()));
-            rl.setMotifRefus(vide(l.motifRefus()));
-            ligneRepo.save(rl);
+            ligneRepo.save(nouvelleLigne(r.getId(), l, lignesBc.get(l.idBcLigne())));
         }
         ligneRepo.flush();
         histoEtat.tracer(TYPE_ENTITE, r.getId(), null, Reception.ETAT_BROUILLON, su.getId(), null,
@@ -223,10 +236,20 @@ public class ReceptionService {
             throw new IllegalStateException("La réception " + r.getReference() + " est " + r.getEtat() + ".");
         }
         String avant = r.getEtat();
+        if (Reception.ETAT_CONTROLE_QUALITE.equals(avant)) {
+            // Contrôle qualité demandé : deux personnes distinctes (saisie / contrôle)
+            if (!Acces.aRole(su, Acces.CONTROLEUR_QUALITE)) {
+                throw new AccesRefuseException("Réception en contrôle qualité : validation réservée au contrôleur qualité.");
+            }
+            if (su.getId().equals(r.getIdMagasinier())) {
+                throw new AccesRefuseException("Le contrôle qualité doit être fait par une autre personne que le magasinier.");
+            }
+        }
         r.setStockImpacte(true);
         r.setEtat(Reception.ETAT_VALIDEE);
         r.setDateValidation(LocalDateTime.now());
-        if (Acces.aRole(su, Acces.CONTROLEUR_QUALITE) || Reception.ETAT_CONTROLE_QUALITE.equals(avant)) {
+        if (Reception.ETAT_CONTROLE_QUALITE.equals(avant)
+                || (Acces.aRole(su, Acces.CONTROLEUR_QUALITE) && !su.getId().equals(r.getIdMagasinier()))) {
             r.setIdControleurQualite(su.getId());
         }
         try {
@@ -256,6 +279,9 @@ public class ReceptionService {
             BigDecimal facteur = referentiel.facteurConversion(l.getIdArticle(), l.getIdUnite());
             BigDecimal pu = (BigDecimal) bcl.get("prix_unitaire_ht");
             if (art.estStockable()) {
+                if ("LOT".equals(art.tracabilite()) && l.getNumeroLot() == null) {
+                    throw new IllegalArgumentException("Numéro de lot obligatoire pour " + art.sku() + " (article tracé par lot).");
+                }
                 Integer idLot = lot(art, l);
                 if (l.getQteAcceptee().signum() > 0) {
                     if (emplDispo == null) emplDispo = emplacement(r.getIdDepot(), "DISPONIBLE");
@@ -283,18 +309,156 @@ public class ReceptionService {
         }
         recalculerMontantEngage(r.getIdBc());
         majEtatBc(r.getIdBc(), (String) bc.get("etat"), su.getId(), r.getReference());
-        histoEtat.tracer(TYPE_ENTITE, id, avant, Reception.ETAT_VALIDEE, su.getId(), null, null);
+        histoEtat.tracer(TYPE_ENTITE, id, avant, Reception.ETAT_VALIDEE, su.getId(), null,
+                Reception.ETAT_CONTROLE_QUALITE.equals(avant) ? "Validée après contrôle qualité" : null);
+        qualite.recalculerNoteQualite((Integer) bc.get("id_tiers"));
+        notifierAcheteur(r.getIdBc(), "RECEPTION_VALIDEE", "Réception " + r.getReference() + " validée sur le BC "
+                + bc.get("reference") + ".", id);
         return fiche(id);
     }
 
-    /** RG-REC-05 : montant engagé = montant HT du BC + surplus accepté valorisé au prix BC. */
-    public void recalculerMontantEngage(Integer idBc) {
+    // ------------------------------------------------------------------ Modification (saisie / contrôle qualité)
+
+    /**
+     * Remplace l'en-tête et les lignes d'une réception non validée : le magasinier en BROUILLON, le contrôleur qualité
+     * (autre que le magasinier) en CONTROLE_QUALITE pour ajuster acceptées / refusées et motifs.
+     */
+    public ReceptionFicheDto modifier(Integer id, Integer version, ReceptionRequest req, SessionUser su) {
+        Reception r = charger(id, version);
+        if (Reception.ETAT_BROUILLON.equals(r.getEtat())) {
+            exigerRole(su, ROLES_SAISIE, "modifier une réception");
+        } else if (Reception.ETAT_CONTROLE_QUALITE.equals(r.getEtat())) {
+            if (!Acces.aRole(su, Acces.CONTROLEUR_QUALITE) || su.getId().equals(r.getIdMagasinier())) {
+                throw new AccesRefuseException("En contrôle qualité, seul un contrôleur qualité (autre que le magasinier) "
+                        + "peut modifier la réception.");
+            }
+        } else {
+            throw new IllegalStateException("Une réception validée ou annulée ne peut plus être modifiée.");
+        }
+        if (req == null || req.lignes() == null || req.lignes().isEmpty()) {
+            throw new IllegalArgumentException("La réception doit contenir au moins une ligne.");
+        }
+        boolean surplus = Boolean.TRUE.equals(req.autoriserSurplus());
+        if (surplus && (req.motifSurplus() == null || req.motifSurplus().isBlank())) {
+            throw new IllegalArgumentException("Le motif est obligatoire pour autoriser un surplus.");
+        }
+        Map<Integer, Map<String, Object>> lignesBc = lignesBc(r.getIdBc(), false);
+        Set<Integer> vues = new HashSet<>();
+        for (LigneRequest l : req.lignes()) {
+            if (l == null || l.idBcLigne() == null) throw new IllegalArgumentException("Ligne de BC manquante.");
+            if (!vues.add(l.idBcLigne())) {
+                throw new IllegalArgumentException("La ligne de BC #" + l.idBcLigne() + " est saisie deux fois.");
+            }
+            if (!lignesBc.containsKey(l.idBcLigne())) {
+                throw new IllegalArgumentException("La ligne #" + l.idBcLigne() + " n'appartient pas au BC.");
+            }
+            verifierVentilation(l);
+        }
+        verifierSurplus(lignesBc, req.lignes().stream()
+                .collect(Collectors.toMap(LigneRequest::idBcLigne, l -> q4(l.qteAcceptee()))), surplus);
+
+        if (req.numBl() != null && !req.numBl().isBlank()) r.setNumBl(req.numBl().trim());
+        if (req.dateReception() != null) r.setDateReception(req.dateReception());
+        r.setAutoriserSurplus(surplus);
+        r.setMotifSurplus(surplus ? req.motifSurplus().trim() : null);
+        receptionRepo.saveAndFlush(r);
+        ligneRepo.deleteAll(ligneRepo.findByIdReceptionOrderByIdAsc(id));
+        ligneRepo.flush();
+        for (LigneRequest l : req.lignes()) {
+            ligneRepo.save(nouvelleLigne(id, l, lignesBc.get(l.idBcLigne())));
+        }
+        ligneRepo.flush();
+        return fiche(id);
+    }
+
+    // ------------------------------------------------------------------ RG-REC-08 : requalification
+
+    /**
+     * Le contrôleur qualité ou le Resp. Appro reconnaît qu'une partie du refusé est finalement conforme :
+     * TRANSFERT QUARANTAINE → DISPONIBLE valorisé au prix BC (C2), qte_requalifiee et qte_acceptee_cumulee augmentent,
+     * l'état du BC et l'engagé sont recalculés. Limite : refusé − déjà requalifié − déjà retourné.
+     */
+    public ReceptionFicheDto requalifier(Integer idReceptionLigne, RequalificationRequest req, SessionUser su) {
+        exigerRole(su, new String[]{Acces.CONTROLEUR_QUALITE, Acces.RESPONSABLE_APPRO}, "requalifier des articles refusés");
+        if (req == null || req.quantite() == null || req.quantite().signum() <= 0) {
+            throw new IllegalArgumentException("La quantité à requalifier doit être strictement positive.");
+        }
+        if (req.motif() == null || req.motif().isBlank()) {
+            throw new IllegalArgumentException("Le motif de requalification est obligatoire.");
+        }
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                SELECT rl.id, rl.id_reception, rl.id_bc_ligne, rl.id_article, rl.id_unite, rl.qte_refusee,
+                       rl.qte_requalifiee, rl.numero_lot, r.reference, r.etat, r.id_bc, r.id_depot
+                FROM reception_ligne rl JOIN reception r ON r.id = rl.id_reception
+                WHERE rl.id = ? FOR UPDATE OF rl""", idReceptionLigne);
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Ligne de réception introuvable : #" + idReceptionLigne);
+        }
+        Map<String, Object> rl = rows.get(0);
+        if (!Reception.ETAT_VALIDEE.equals(rl.get("etat"))) {
+            throw new IllegalStateException("Requalification possible uniquement sur une réception validée.");
+        }
+        Integer idBc = (Integer) rl.get("id_bc");
+        Map<String, Object> bc = lireBc(idBc, true);
+        String etatBc = (String) bc.get("etat");
+        if (Set.of("CLOTURE", "ANNULE", "BROUILLON").contains(etatBc)) {
+            throw new IllegalStateException("Le bon de commande " + bc.get("reference") + " est " + etatBc
+                    + " : requalification impossible.");
+        }
+        BigDecimal qte = q4(req.quantite());
+        BigDecimal retourne = jdbc.queryForObject(
+                "SELECT COALESCE(SUM(quantite), 0) FROM bon_retour_ligne WHERE id_reception_ligne = ?",
+                BigDecimal.class, idReceptionLigne);
+        BigDecimal disponible = ((BigDecimal) rl.get("qte_refusee")).subtract((BigDecimal) rl.get("qte_requalifiee"))
+                .subtract(retourne);
+        if (qte.compareTo(disponible) > 0) {
+            throw new IllegalStateException("Requalification de " + plain(qte) + " impossible : seules "
+                    + plain(disponible.max(BigDecimal.ZERO)) + " unité(s) refusée(s) restent en quarantaine (hors retours).");
+        }
+        Integer idBcLigne = (Integer) rl.get("id_bc_ligne");
+        Map<Integer, Map<String, Object>> lignesBc = lignesBc(idBc, true);
+        verifierSurplus(lignesBc, Map.of(idBcLigne, qte), true);
+
+        ArticleInfoDto art = referentiel.lireArticle((Integer) rl.get("id_article"));
+        BigDecimal pu = (BigDecimal) lignesBc.get(idBcLigne).get("prix_unitaire_ht");
+        String ref = (String) rl.get("reference");
+        if (art.estStockable()) {
+            BigDecimal facteur = referentiel.facteurConversion(art.id(), (Integer) rl.get("id_unite"));
+            Integer idDepot = (Integer) rl.get("id_depot");
+            Integer idLot = rl.get("numero_lot") == null ? null : jdbc.queryForList(
+                    "SELECT id FROM lot_serie WHERE id_article = ? AND numero = ?", Integer.class, art.id(), rl.get("numero_lot"))
+                    .stream().findFirst().orElse(null);
+            stock.transferer(new StockService.TransfertStockCmd(art.id(), emplacement(idDepot, "QUARANTAINE"),
+                    emplacement(idDepot, "DISPONIBLE"), idLot, qte.multiply(facteur),
+                    pu.divide(facteur, 6, RoundingMode.HALF_UP), "REQUALIFICATION", idReceptionLigne,
+                    ref + " — requalification : " + req.motif().trim(), su.getId()));
+        }
+        jdbc.update("UPDATE reception_ligne SET qte_requalifiee = qte_requalifiee + ? WHERE id = ?", qte, idReceptionLigne);
         jdbc.update("""
-                UPDATE bon_commande bc SET montant_engage_ht = bc.montant_ht + COALESCE((
-                    SELECT SUM(ROUND(GREATEST(l.qte_acceptee_cumulee - l.qte_commandee, 0) * l.prix_unitaire_ht, 2))
-                    FROM bon_commande_ligne l WHERE l.id_bc = bc.id), 0),
-                    version = bc.version + 1
-                WHERE bc.id = ? AND bc.etat NOT IN ('BROUILLON', 'ANNULE')""", idBc);
+                UPDATE bon_commande_ligne SET qte_acceptee_cumulee = qte_acceptee_cumulee + ?, version = version + 1
+                WHERE id = ?""", qte, idBcLigne);
+        recalculerMontantEngage(idBc);
+        majEtatBc(idBc, etatBc, su.getId(), ref + " (requalification)");
+        histoEtat.tracer(TYPE_ENTITE, (Integer) rl.get("id_reception"), Reception.ETAT_VALIDEE, Reception.ETAT_VALIDEE,
+                su.getId(), null, "RG-REC-08 : requalification de " + plain(qte) + " " + art.sku() + " — " + req.motif().trim());
+        qualite.recalculerNoteQualite((Integer) bc.get("id_tiers"));
+        return fiche((Integer) rl.get("id_reception"), su);
+    }
+
+    private void notifierAcheteur(Integer idBc, String type, String message, Integer idReception) {
+        NotificationService ns = notifications.getIfAvailable();
+        if (ns == null) return;
+        Integer idAcheteur = jdbc.queryForObject("SELECT id_acheteur FROM bon_commande WHERE id = ?", Integer.class, idBc);
+        if (idAcheteur != null) {
+            ns.notifierModule(idAcheteur, NotificationService.MODULE_APPRO, type, message, "/appro/receptions/" + idReception);
+        }
+    }
+
+    /**
+     * RG-REC-05 / RG-ENG-05 : délègue à la formule unique (le surplus accepté, valorisé au prix BC, augmente l'engagé).
+     */
+    public void recalculerMontantEngage(Integer idBc) {
+        engagement.recalculerMontantEngage(idBc);
     }
 
     // ------------------------------------------------------------------ Lecture
@@ -362,10 +526,84 @@ public class ReceptionService {
                 rs.getBigDecimal("qte_retournee"), rs.getString("numero_lot"),
                 rs.getDate("date_expiration") == null ? null : rs.getDate("date_expiration").toLocalDate(),
                 rs.getString("motif_refus")), id);
-        return new ReceptionFicheDto(e.get(0), motif, lignes);
+        return new ReceptionFicheDto(e.get(0), motif, lignes, null);
+    }
+
+    /** Fiche + actions possibles pour l'utilisateur courant (pilotage des boutons côté front). */
+    @Transactional(readOnly = true)
+    public ReceptionFicheDto fiche(Integer id, SessionUser su) {
+        ReceptionFicheDto f = fiche(id);
+        ReceptionResumeDto e = f.entete();
+        Map<String, Object> r = jdbc.queryForMap("""
+                SELECT r.id_magasinier, bc.etat AS etat_bc FROM reception r JOIN bon_commande bc ON bc.id = r.id_bc
+                WHERE r.id = ?""", id);
+        Integer moi = su == null ? null : su.getId();
+        boolean auteur = moi != null && moi.equals(r.get("id_magasinier"));
+        boolean ra = Acces.aRole(su, Acces.RESPONSABLE_APPRO);
+        boolean cqAutre = Acces.aRole(su, Acces.CONTROLEUR_QUALITE) && !auteur;
+        boolean brouillon = Reception.ETAT_BROUILLON.equals(e.etat());
+        boolean enCq = Reception.ETAT_CONTROLE_QUALITE.equals(e.etat());
+        boolean validee = Reception.ETAT_VALIDEE.equals(e.etat());
+        boolean quarantaine = f.lignes().stream().anyMatch(l -> enQuarantaine(l).signum() > 0);
+        boolean bcOuvert = !Set.of("CLOTURE", "ANNULE").contains((String) r.get("etat_bc"));
+        boolean saisie = Acces.aRole(su, ROLES_SAISIE);
+        ActionsReceptionDto a = new ActionsReceptionDto(
+                (brouillon && saisie) || (enCq && cqAutre),
+                brouillon && saisie,
+                (brouillon && Acces.aRole(su, ROLES_VALIDATION)) || (enCq && cqAutre),
+                (brouillon || enCq) && saisie,
+                validee && quarantaine && bcOuvert && Acces.aRole(su, Acces.CONTROLEUR_QUALITE, Acces.RESPONSABLE_APPRO),
+                validee && Acces.aRole(su, Acces.MAGASINIER, Acces.CONTROLEUR_QUALITE, Acces.ACHETEUR, Acces.RESPONSABLE_APPRO),
+                validee && quarantaine && Acces.aRole(su, Acces.MAGASINIER, Acces.CONTROLEUR_QUALITE, Acces.RESPONSABLE_APPRO));
+        return new ReceptionFicheDto(e, f.motifSurplus(), f.lignes(), a);
+    }
+
+    /** Lignes du BC avec reliquat et traçabilité, pour préremplir le formulaire de réception. */
+    @Transactional(readOnly = true)
+    public PreparationDto preparation(Integer idBc) {
+        List<Map<String, Object>> bc = jdbc.queryForList("""
+                SELECT bc.reference, bc.etat, t.raison_sociale, bc.id_depot, d.libelle AS depot
+                FROM bon_commande bc JOIN tiers t ON t.id = bc.id_tiers JOIN depot d ON d.id = bc.id_depot
+                WHERE bc.id = ?""", idBc);
+        if (bc.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Bon de commande introuvable : #" + idBc);
+        List<LignePreparationDto> lignes = jdbc.query("""
+                SELECT l.id, l.id_article, a.sku, a.libelle, a.categorie, a.tracabilite, um.libelle AS unite,
+                       l.qte_commandee, l.qte_acceptee_cumulee, l.prix_unitaire_ht
+                FROM bon_commande_ligne l JOIN article a ON a.id = l.id_article JOIN unite_mesure um ON um.id = l.id_unite
+                WHERE l.id_bc = ? ORDER BY l.id""", (rs, i) -> new LignePreparationDto(rs.getInt("id"),
+                rs.getInt("id_article"), rs.getString("sku"), rs.getString("libelle"), rs.getString("categorie"),
+                rs.getString("tracabilite"), rs.getString("unite"), rs.getBigDecimal("qte_commandee"),
+                rs.getBigDecimal("qte_acceptee_cumulee"),
+                rs.getBigDecimal("qte_commandee").subtract(rs.getBigDecimal("qte_acceptee_cumulee")).max(BigDecimal.ZERO),
+                rs.getBigDecimal("prix_unitaire_ht")), idBc);
+        Map<String, Object> b = bc.get(0);
+        return new PreparationDto(idBc, (String) b.get("reference"), (String) b.get("etat"),
+                (String) b.get("raison_sociale"), (Integer) b.get("id_depot"), (String) b.get("depot"),
+                politique.getDecimal(CLE_PLAFOND_SURPLUS, PLAFOND_SURPLUS_DEFAUT), lignes);
+    }
+
+    private static BigDecimal enQuarantaine(ReceptionLigneDto l) {
+        return l.qteRefusee().subtract(l.qteRequalifiee()).subtract(l.qteRetournee()).max(BigDecimal.ZERO);
     }
 
     // ------------------------------------------------------------------ Règles
+
+    private static ReceptionLigne nouvelleLigne(Integer idReception, LigneRequest l, Map<String, Object> bcl) {
+        ReceptionLigne rl = new ReceptionLigne();
+        rl.setIdReception(idReception);
+        rl.setIdBcLigne(l.idBcLigne());
+        rl.setIdArticle((Integer) bcl.get("id_article"));
+        rl.setIdUnite((Integer) bcl.get("id_unite"));
+        rl.setQteBl(q4(l.qteBl() == null ? l.qteRecue() : l.qteBl()));
+        rl.setQteRecue(q4(l.qteRecue()));
+        rl.setQteAcceptee(q4(l.qteAcceptee()));
+        rl.setQteRefusee(q4(l.qteRefusee()));
+        rl.setNumeroLot(vide(l.numeroLot()));
+        rl.setDateExpiration(l.dateExpiration());
+        rl.setNumerosSerie(vide(l.numerosSerie()));
+        rl.setMotifRefus(vide(l.motifRefus()));
+        return rl;
+    }
 
     private static void verifierVentilation(LigneRequest l) {
         for (BigDecimal v : new BigDecimal[]{l.qteRecue(), l.qteAcceptee(), l.qteRefusee()}) {

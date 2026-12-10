@@ -117,6 +117,37 @@ public class FileStorageService {
         return saved;
     }
 
+    /** Enregistre un contenu généré côté serveur (ex. PDF d'un bon de commande) comme document. */
+    @Transactional
+    public Document saveBytes(byte[] contenu, String nomFichier, Integer typeDocumentId) {
+        if (contenu == null || contenu.length == 0) {
+            throw new IllegalArgumentException("Contenu vide");
+        }
+        String safeName = sanitize(nomFichier);
+        TypeDocument type = typeDocumentRepository.findById(typeDocumentId)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Type de document introuvable : " + typeDocumentId));
+        LocalDate today = LocalDate.now();
+        Path relDir = Paths.get(String.valueOf(today.getYear()),
+                                String.format("%02d", today.getMonthValue()));
+        Path targetDir = root.resolve(relDir).normalize();
+        String storedName = UUID.randomUUID() + "__" + safeName;
+        Path target = targetDir.resolve(storedName).normalize();
+        if (!targetDir.startsWith(root) || !target.startsWith(root)) {
+            throw new SecurityException("Chemin cible invalide");
+        }
+        try {
+            Files.createDirectories(targetDir);
+            Files.write(target, contenu);
+        } catch (IOException e) {
+            throw new IllegalStateException("Échec de l'écriture du fichier", e);
+        }
+        Document doc = new Document();
+        doc.setTypeDocument(type);
+        doc.setLien(relDir.resolve(storedName).toString().replace('\\', '/'));
+        return documentRepository.save(doc);
+    }
+
     public Resource loadAsResource(Integer documentId) {
         Document doc = documentRepository.findById(documentId)
                 .orElseThrow(() -> new IllegalArgumentException("Document introuvable : " + documentId));

@@ -70,7 +70,9 @@ class ReceptionRetourSprint3Test {
         suffixe = UUID.randomUUID().toString().substring(0, 8).toUpperCase();
         idUser = jdbc.queryForObject("SELECT id FROM \"user\" WHERE login = 'admin'", Integer.class);
         magasinier = session(Acces.MAGASINIER);
+        // Contrôle qualité = une autre personne que le magasinier (saisie / contrôle séparés)
         controleur = session(Acces.CONTROLEUR_QUALITE);
+        controleur.setId(jdbc.queryForObject("SELECT id FROM \"user\" WHERE id <> ? ORDER BY id LIMIT 1", Integer.class, idUser));
 
         int idFamille = inserer("INSERT INTO famille_article (code, libelle) VALUES (?, 'Famille P4') RETURNING id", "FAM-" + suffixe);
         int idUnite = inserer("INSERT INTO unite_mesure (code, libelle) VALUES (?, 'Unité P4') RETURNING id", "U-" + suffixe);

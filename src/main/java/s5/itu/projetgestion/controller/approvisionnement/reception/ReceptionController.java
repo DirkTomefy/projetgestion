@@ -40,8 +40,14 @@ public class ReceptionController {
 
     @GetMapping("/{id:\\d+}")
     public ReceptionFicheDto fiche(@PathVariable Integer id, HttpSession session) {
+        return service.fiche(id, Acces.exiger(session, ROLES_LECTURE));
+    }
+
+    /** Lignes du BC avec leur reliquat, pour préremplir le formulaire de réception. */
+    @GetMapping("/bc/{idBc:\\d+}/preparation")
+    public PreparationDto preparation(@PathVariable Integer idBc, HttpSession session) {
         Acces.exiger(session, ROLES_LECTURE);
-        return service.fiche(id);
+        return service.preparation(idBc);
     }
 
     @PostMapping
@@ -50,6 +56,25 @@ public class ReceptionController {
         ReceptionFicheDto dto = service.creer(req, Acces.connecte(session));
         AuditContext.annoter(request, TYPE_ENTITE, dto.entete().id(), "Saisie réception " + dto.entete().reference());
         return ResponseEntity.status(HttpStatus.CREATED).body(dto);
+    }
+
+    /** BROUILLON : magasinier ; CONTROLE_QUALITE : contrôleur qualité (autre que le magasinier). */
+    @PutMapping("/{id:\\d+}")
+    public ReceptionFicheDto modifier(@PathVariable Integer id, @RequestParam(required = false) Integer version,
+                                      @RequestBody ReceptionRequest req, HttpSession session, HttpServletRequest request) {
+        ReceptionFicheDto dto = service.modifier(id, version, req, Acces.connecte(session));
+        AuditContext.annoter(request, TYPE_ENTITE, id, "Modification réception " + dto.entete().reference());
+        return dto;
+    }
+
+    /** RG-REC-08 : requalification QUARANTAINE → DISPONIBLE d'une partie des quantités refusées d'une ligne. */
+    @PostMapping("/lignes/{idLigne:\\d+}/requalifier")
+    public ReceptionFicheDto requalifier(@PathVariable Integer idLigne, @RequestBody RequalificationRequest req,
+                                         HttpSession session, HttpServletRequest request) {
+        ReceptionFicheDto dto = service.requalifier(idLigne, req, Acces.connecte(session));
+        AuditContext.annoter(request, TYPE_ENTITE, dto.entete().id(),
+                "Requalification ligne #" + idLigne + " (" + dto.entete().reference() + ")");
+        return dto;
     }
 
     @PostMapping("/{id:\\d+}/controle-qualite")

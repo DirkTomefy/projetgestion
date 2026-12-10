@@ -17,10 +17,16 @@ import s5.itu.projetgestion.model.approvisionnement.retour.ReclamationFournisseu
 import s5.itu.projetgestion.repository.approvisionnement.retour.ReclamationFournisseurRepository;
 import s5.itu.projetgestion.service.approvisionnement.port.CompteurReferenceService;
 import s5.itu.projetgestion.service.approvisionnement.port.HistoEtatService;
+import s5.itu.projetgestion.service.approvisionnement.reception.QualiteFournisseurService;
+import s5.itu.projetgestion.service.commun.FileStorageService;
+import s5.itu.projetgestion.repository.commun.TypeDocumentRepository;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
  * Bloc A3 — P4 : réclamations fournisseur (RG-RET-01..02), typées DEFAUT, MAUVAISE_QUALITE, MANQUANT, AUTRE,
  * rattachées à une réception validée (et éventuellement à une de ses lignes). Cycle OUVERTE → EN_COURS → CLOTUREE.
+ * Un MANQUANT doit viser une ligne où qte_bl > qte_recue ; chaque réclamation des 12 derniers mois baisse la note
+ * qualité du fournisseur d'un point (recalcul immédiat). Preuve facultative (PREUVE_RECLAMATION).
  */
 @Service
 @Transactional
@@ -36,13 +42,21 @@ public class ReclamationService {
     private final JdbcTemplate jdbc;
     private final CompteurReferenceService compteur;
     private final HistoEtatService histoEtat;
+    private final QualiteFournisseurService qualite;
+    private final FileStorageService fileStorage;
+    private final TypeDocumentRepository typeDocumentRepo;
 
     public ReclamationService(ReclamationFournisseurRepository repo, JdbcTemplate jdbc,
-                              CompteurReferenceService compteur, HistoEtatService histoEtat) {
+                              CompteurReferenceService compteur, HistoEtatService histoEtat,
+                              QualiteFournisseurService qualite, FileStorageService fileStorage,
+                              TypeDocumentRepository typeDocumentRepo) {
         this.repo = repo;
         this.jdbc = jdbc;
         this.compteur = compteur;
         this.histoEtat = histoEtat;
+        this.qualite = qualite;
+        this.fileStorage = fileStorage;
+        this.typeDocumentRepo = typeDocumentRepo;
     }
 
     public record ReclamationRequest(Integer idReception, Integer idReceptionLigne, String type, String description) {}
@@ -50,12 +64,17 @@ public class ReclamationService {
     public record ReclamationDto(Integer id, String reference, Integer idTiers, String fournisseur, Integer idReception,
                                  String referenceReception, String referenceBc, Integer idReceptionLigne,
                                  String article, String type, String description, String statut, String auteur,
-                                 LocalDateTime dateCreation, int nbRetours) {}
+                                 LocalDateTime dateCreation, int nbRetours, Integer idDocumentPreuve,
+                                 java.math.BigDecimal noteQualiteFournisseur) {}
 
     public record PageReclamationDto(List<ReclamationDto> content, int page, int size, long totalElements,
                                      int totalPages) {}
 
     public ReclamationDto creer(ReclamationRequest req, SessionUser su) {
+        return creer(req, null, su);
+    }
+
+    public ReclamationDto creer(ReclamationRequest req, MultipartFile preuve, SessionUser su) {
         exigerSaisie(su);
         if (req == null || req.idReception() == null) throw new IllegalArgumentException("La réception est obligatoire.");
         String type = req.type() == null ? "" : req.type().trim().toUpperCase();
@@ -74,11 +93,18 @@ public class ReclamationService {
                     + rec.get(0).get("reference") + " est " + rec.get(0).get("etat") + ").");
         }
         if (req.idReceptionLigne() != null) {
-            Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM reception_ligne WHERE id = ? AND id_reception = ?",
-                    Integer.class, req.idReceptionLigne(), req.idReception());
-            if (n == null || n == 0) {
+            List<Map<String, Object>> ligne = jdbc.queryForList(
+                    "SELECT qte_bl, qte_recue FROM reception_ligne WHERE id = ? AND id_reception = ?",
+                    req.idReceptionLigne(), req.idReception());
+            if (ligne.isEmpty()) {
                 throw new IllegalArgumentException("La ligne #" + req.idReceptionLigne() + " n'appartient pas à la réception.");
             }
+            if ("MANQUANT".equals(type) && ((java.math.BigDecimal) ligne.get(0).get("qte_bl"))
+                    .compareTo((java.math.BigDecimal) ligne.get(0).get("qte_recue")) <= 0) {
+                throw new IllegalArgumentException("Aucun manquant sur cette ligne : la quantité du BL n'excède pas la quantité reçue.");
+            }
+        } else if ("MANQUANT".equals(type)) {
+            throw new IllegalArgumentException("Une réclamation MANQUANT doit viser une ligne de réception.");
         }
         ReclamationFournisseur r = new ReclamationFournisseur();
         r.setReference(compteur.suivant(PREFIXE));
@@ -88,8 +114,14 @@ public class ReclamationService {
         r.setType(type);
         r.setDescription(req.description().trim());
         r.setIdUser(su.getId());
+        if (preuve != null && !preuve.isEmpty()) {
+            Integer idType = typeDocumentRepo.findByLibelle("PREUVE_RECLAMATION")
+                    .orElseThrow(() -> new IllegalStateException("Type de document introuvable : PREUVE_RECLAMATION")).getId();
+            r.setIdDocumentPreuve(fileStorage.saveUpload(preuve, idType).getId());
+        }
         r = repo.saveAndFlush(r);
         histoEtat.tracer(TYPE_ENTITE, r.getId(), null, r.getStatut(), su.getId(), null, type);
+        qualite.recalculerNoteQualite(r.getIdTiers());
         return lire(r.getId());
     }
 
@@ -125,7 +157,8 @@ public class ReclamationService {
             SELECT rc.id, rc.reference, rc.id_tiers, t.raison_sociale, rc.id_reception, r.reference AS ref_rec,
                    bc.reference AS ref_bc, rc.id_reception_ligne, a.libelle AS article, rc.type, rc.description,
                    rc.statut, COALESCE(u.nom_complet, u.login) AS auteur, rc.date_creation,
-                   (SELECT COUNT(*) FROM bon_retour br WHERE br.id_reclamation = rc.id) AS nb_retours
+                   (SELECT COUNT(*) FROM bon_retour br WHERE br.id_reclamation = rc.id) AS nb_retours,
+                   rc.id_document_preuve, t.note_qualite
             FROM reclamation_fournisseur rc
             JOIN tiers t ON t.id = rc.id_tiers
             JOIN reception r ON r.id = rc.id_reception
@@ -192,6 +225,7 @@ public class ReclamationService {
                 rs.getString("raison_sociale"), rs.getInt("id_reception"), rs.getString("ref_rec"),
                 rs.getString("ref_bc"), (Integer) rs.getObject("id_reception_ligne"), rs.getString("article"),
                 rs.getString("type"), rs.getString("description"), rs.getString("statut"), rs.getString("auteur"),
-                rs.getTimestamp("date_creation").toLocalDateTime(), rs.getInt("nb_retours"));
+                rs.getTimestamp("date_creation").toLocalDateTime(), rs.getInt("nb_retours"),
+                (Integer) rs.getObject("id_document_preuve"), rs.getBigDecimal("note_qualite"));
     }
 }

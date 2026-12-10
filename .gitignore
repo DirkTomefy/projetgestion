@@ -37,3 +37,5 @@ src/main/resources/application.properties
 
 .agent
 .planning
+### Fichiers téléversés / générés (PDF des BC, pièces jointes) ###
+uploads/
