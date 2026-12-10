@@ -381,8 +381,10 @@ public class ArbitrageConsultationService {
         histoEtatService.tracer(TYPE_ENTITE, c.getId(), Consultation.ETAT_COMPAREE, Consultation.ETAT_EN_ATTENTE_FINANCE,
                 idUser, null, "Transmission pour avis Finance" + (motif == null ? "" : " — " + motif));
 
-        notificationService.notifierRoleModule(Acces.FINANCE, MODULE_APPRO, "AVIS_FINANCE_DEMANDE",
-                "La consultation " + c.getReference() + " (" + c.getObjet() + ") attend votre avis budgétaire.", lien(c));
+        String msgAvis = "La consultation " + c.getReference() + " (" + c.getObjet() + ") attend votre avis budgétaire.";
+        for (Integer idPoste : postesAvisFinance()) {
+            notificationService.notifierPoste(idPoste, MODULE_APPRO, MODULE_APPRO, "AVIS_FINANCE_DEMANDE", msgAvis, lien(c));
+        }
         return consultationService.detail(c.getId());
     }
 
@@ -715,6 +717,9 @@ public class ArbitrageConsultationService {
         if (avis != null && AvisFinance.AVIS_DEFAVORABLE.equals(avis.getAvis())) {
             motifs.add("Avis Finance défavorable");
         }
+        if (Boolean.TRUE.equals(c.getDerogation()) && !"PETIT_MONTANT".equalsIgnoreCase(c.getMotifDerogation())) {
+            motifs.add("Dérogation " + c.getMotifDerogation() + " : seule une dérogation PETIT_MONTANT relève du Responsable Appro");
+        }
         if (Consultation.ETAT_EN_ATTENTE_DG.equals(c.getEtat()) && motifs.isEmpty()) {
             motifs.add("Consultation escaladée au DG");
         }
@@ -826,25 +831,38 @@ public class ArbitrageConsultationService {
         return new AutoriteDg(res.autorise(), res.mentionDelegation());
     }
 
-    /** Rôle Finance, ou titulaire / délégué du poste DAF. Retourne la mention de délégation éventuelle. */
+    /**
+     * Avis budgétaire réservé au DAF (RG-DRT-A03) : titulaire ou délégué du poste {@code poste_daf}.
+     * Ni le rôle Finance seul (agents comptables) ni les managers de la Direction financière ne suffisent.
+     * Retourne la mention de délégation éventuelle.
+     */
     private String exigerAutoriteFinance(SessionUser su) {
         if (su == null) throw new AccesRefuseException("Vous devez être connecté");
-        if (Acces.aRole(su, Acces.FINANCE)) return null;
-        int posteDaf = politiqueService.getEntier("poste_daf", 0);
-        if (posteDaf > 0) {
-            AutoriteApproService.ResolutionPosteDto res = autorite.verifierTitulaireOuDelegue(posteDaf, su.getId(), MODULE_APPRO);
+        for (Integer idPoste : postesAvisFinance()) {
+            AutoriteApproService.ResolutionPosteDto res = autorite.verifierTitulaireOuDelegue(idPoste, su.getId(), MODULE_APPRO);
             if (res.autorise()) return res.mentionDelegation();
         }
-        throw new AccesRefuseException("Avis réservé à la Finance (ou au délégué du DAF).");
+        throw new AccesRefuseException("Avis budgétaire réservé au DAF (ou à son délégué).");
+    }
+
+    /** Le seul poste habilité à l'avis budgétaire : {@code poste_daf}. */
+    private List<Integer> postesAvisFinance() {
+        int posteDaf = politiqueService.getEntier("poste_daf", 0);
+        return posteDaf > 0 ? List.of(posteDaf) : List.of();
     }
 
     private boolean aAutoriteFinance(SessionUser su) {
-        try {
-            exigerAutoriteFinance(su);
-            return true;
-        } catch (AccesRefuseException e) {
-            return false;
+        return su != null && estAutoriteAvisFinance(su.getId());
+    }
+
+    /** Vrai si l'utilisateur peut émettre l'avis budgétaire (DAF titulaire ou délégué). */
+    @Transactional(readOnly = true)
+    public boolean estAutoriteAvisFinance(Integer idUser) {
+        if (idUser == null) return false;
+        for (Integer idPoste : postesAvisFinance()) {
+            if (autorite.verifierTitulaireOuDelegue(idPoste, idUser, MODULE_APPRO).autorise()) return true;
         }
+        return false;
     }
 
     private WorkflowDto workflow(Consultation c, Contexte ctx, SessionUser su) {

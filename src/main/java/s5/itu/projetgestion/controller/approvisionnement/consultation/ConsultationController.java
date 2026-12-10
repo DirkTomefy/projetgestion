@@ -11,6 +11,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import s5.itu.projetgestion.config.Acces;
+import s5.itu.projetgestion.err.AccesRefuseException;
 import s5.itu.projetgestion.config.AuditContext;
 import s5.itu.projetgestion.dto.auth.SessionUser;
 import s5.itu.projetgestion.service.approvisionnement.consultation.ArbitrageConsultationService;
@@ -228,7 +229,7 @@ public class ConsultationController {
             @RequestBody ArbitrageConsultationService.AvisFinanceRequest req,
             HttpSession session,
             HttpServletRequest request) {
-        SessionUser su = Acces.connecte(session); // Finance ou délégué DAF : contrôle fin dans le service
+        SessionUser su = Acces.connecte(session); // DAF titulaire ou délégué : contrôle dans le service
         arbitrage.emettreAvisFinance(id, req, su);
         var dto = service.detail(id).avecWorkflow(arbitrage.workflow(id, su));
         AuditContext.annoter(request, "CONSULTATION", id, "Avis Finance sur " + dto.reference());
@@ -266,8 +267,17 @@ public class ConsultationController {
         }
     }
 
-    private static SessionUser lecture(HttpSession session) {
-        return Acces.exiger(session, Acces.ADMIN, Acces.DG, Acces.FINANCE, Acces.RESPONSABLE_APPRO, Acces.ACHETEUR);
+    /**
+     * Lecture : rôles Appro, Finance, DG et ADMIN ; plus le DAF ou son délégué, qui doit ouvrir la consultation
+     * pour émettre l'avis budgétaire même sans rôle Finance.
+     */
+    private SessionUser lecture(HttpSession session) {
+        SessionUser su = Acces.connecte(session);
+        if (Acces.aRole(su, Acces.ADMIN, Acces.DG, Acces.FINANCE, Acces.RESPONSABLE_APPRO, Acces.ACHETEUR)
+                || arbitrage.estAutoriteAvisFinance(su.getId())) {
+            return su;
+        }
+        throw new AccesRefuseException("Accès réservé aux acteurs Approvisionnement, à la Finance et au DG.");
     }
 
     /** Matrice §2.2 : consultation et pro-formas par l'Acheteur (●) ou le Responsable Appro (○) — pas l'ADMIN technique. */

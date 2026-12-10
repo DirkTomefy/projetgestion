@@ -12,6 +12,8 @@ public class SessionUser implements Serializable {
     private Integer idEmploye;
     private List<String> roles;
     private String nomComplet;
+    /** Droits issus du poste occupé (et non d'un rôle), recalculés à chaque lecture de session. Ex. AVIS_FINANCE_APPRO. */
+    private List<String> capacites = List.of();
 
     public SessionUser() { }
 
@@ -38,5 +40,7 @@ public class SessionUser implements Serializable {
     public String getNomComplet() { return nomComplet; }
     public void setNomComplet(String nomComplet) { this.nomComplet = nomComplet; }
     public List<String> getRoles() { return roles; }
+    public List<String> getCapacites() { return capacites; }
+    public void setCapacites(List<String> capacites) { this.capacites = capacites == null ? List.of() : List.copyOf(capacites); }
     public void setRoles(List<String> roles) { this.roles = roles; }
 }

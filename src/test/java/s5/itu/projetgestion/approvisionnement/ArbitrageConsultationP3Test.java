@@ -60,7 +60,15 @@ class ArbitrageConsultationP3Test {
         idUniteMesure = jdbc.queryForObject(
                 "INSERT INTO unite_mesure (code, libelle) VALUES (?, 'Unité P3') RETURNING id", Integer.class, "UP3-" + suffixe);
         idArticle = creerArticle(idFamille, "A");
-        idDepot = jdbc.queryForObject("SELECT MIN(id) FROM depot", Integer.class);
+        // Dépôt propre au test : la base de test peut n'en contenir aucun.
+        int idEntite = jdbc.queryForObject(
+                "INSERT INTO entite_legale (code, libelle) VALUES (?, 'Entité P3') RETURNING id", Integer.class, "EP3-" + suffixe);
+        int idSite = jdbc.queryForObject(
+                "INSERT INTO site (id_entite_legale, code, libelle) VALUES (?, ?, 'Site P3') RETURNING id", Integer.class,
+                idEntite, "SP3-" + suffixe);
+        idDepot = jdbc.queryForObject(
+                "INSERT INTO depot (id_site, code, libelle) VALUES (?, ?, 'Dépôt P3') RETURNING id", Integer.class,
+                idSite, "DP3-" + suffixe);
 
         acheteur = session("dev.senior", "Acheteur");
         resp = session("chef.infra", "ResponsableAppro");
@@ -83,15 +91,18 @@ class ArbitrageConsultationP3Test {
         assertEquals("EN_ATTENTE_FINANCE", arbitrage.transmettreFinance(idCf, null, acheteur.getId()).etat());
 
         arbitrage.emettreAvisFinance(idCf, new AvisFinanceRequest("FAVORABLE_SOUS_RESERVE", "OK"), finance);
-        assertEquals("EN_ATTENTE_FINANCE", consultationService.detail(idCf).etat(), "Sous seuil : arbitrage Resp. Appro");
+        assertEquals("EN_ATTENTE_DG", consultationService.detail(idCf).etat(),
+                "Dérogation URGENCE : arbitrage DG même sous le seuil");
 
+        assertThrows(AccesRefuseException.class, () -> arbitrage.arbitrer(idCf,
+                new ArbitrageRequest("RECOMMANDE", null, null, "Meilleure offre", true, idDepot), resp));
         assertThrows(IllegalArgumentException.class, () -> arbitrage.arbitrer(idCf,
-                new ArbitrageRequest("RECOMMANDE", null, null, "Meilleure offre", null, idDepot), resp));
+                new ArbitrageRequest("RECOMMANDE", null, null, "Meilleure offre", null, idDepot), dg));
         assertThrows(IllegalArgumentException.class, () -> arbitrage.arbitrer(idCf,
-                new ArbitrageRequest("RECOMMANDE", null, null, "Meilleure offre", false, idDepot), resp));
+                new ArbitrageRequest("RECOMMANDE", null, null, "Meilleure offre", false, idDepot), dg));
 
         var res = arbitrage.arbitrer(idCf,
-                new ArbitrageRequest("RECOMMANDE", null, null, "Meilleure offre", true, idDepot), resp);
+                new ArbitrageRequest("RECOMMANDE", null, null, "Meilleure offre", true, idDepot), dg);
         assertEquals("CLOTUREE", res.etat());
         assertEquals(1, res.bonsCommande().size());
         assertTrue(res.decision().getDerogationApprouvee());
@@ -304,6 +315,51 @@ class ArbitrageConsultationP3Test {
         DemandeAchatFicheDto brouillon = daService.creerBrouillon(req, demandeur);
         DemandeAchatFicheDto soumise = daService.soumettre(brouillon.id(), demandeur);
         return soumise.lignes().get(0).id();
+    }
+
+    // ------------------------------------------------------------------ Dérogation PETIT_MONTANT
+
+    @Test
+    void derogationPetitMontantSousSeuilResteArbitrableParLeRespAppro() {
+        int idCf = consultationGlobale(acheteur, new BigDecimal("1000"), new BigDecimal("1100"));
+        consultationService.comparer(idCf, null, acheteur.getId());
+        arbitrage.definirDerogation(idCf, new DerogationRequest(true, "PETIT_MONTANT", "Achat de faible valeur"), null,
+                acheteur.getId());
+        arbitrage.transmettreFinance(idCf, null, acheteur.getId());
+        arbitrage.emettreAvisFinance(idCf, new AvisFinanceRequest("FAVORABLE_SOUS_RESERVE", "OK"), finance);
+        assertEquals("EN_ATTENTE_FINANCE", consultationService.detail(idCf).etat());
+
+        var res = arbitrage.arbitrer(idCf,
+                new ArbitrageRequest("RECOMMANDE", null, null, "Meilleure offre", true, idDepot), resp);
+        assertEquals("CLOTUREE", res.etat());
+    }
+
+    // ------------------------------------------------------------------ Avis : DAF uniquement
+
+    @Test
+    void avisFinanceReserveAuDaf() {
+        SessionUser agentFinance = session("compta.junior", "Finance");   // rôle Finance, simple poste de comptable
+        SessionUser managerCompta = session("manager.compta", "Manager"); // chef du service comptabilité : refusé
+        SessionUser autreManager = session("chef.infra", "Manager");      // manager hors Direction financière
+
+        assertTrue(arbitrage.estAutoriteAvisFinance(finance.getId()), "Titulaire du poste DAF");
+        assertFalse(arbitrage.estAutoriteAvisFinance(managerCompta.getId()), "Manager Finance : décision réservée au DAF");
+        assertFalse(arbitrage.estAutoriteAvisFinance(agentFinance.getId()));
+        assertFalse(arbitrage.estAutoriteAvisFinance(autreManager.getId()));
+
+        int idCf = consultationGlobale(acheteur, new BigDecimal("1000"), new BigDecimal("1100"), new BigDecimal("1200"));
+        consultationService.comparer(idCf, null, acheteur.getId());
+        arbitrage.transmettreFinance(idCf, null, acheteur.getId());
+
+        assertThrows(AccesRefuseException.class, () -> arbitrage.emettreAvisFinance(idCf,
+                new AvisFinanceRequest("FAVORABLE", "OK"), agentFinance));
+        assertThrows(AccesRefuseException.class, () -> arbitrage.emettreAvisFinance(idCf,
+                new AvisFinanceRequest("FAVORABLE", "OK"), autreManager));
+        assertThrows(AccesRefuseException.class, () -> arbitrage.emettreAvisFinance(idCf,
+                new AvisFinanceRequest("FAVORABLE", "OK"), managerCompta));
+        assertTrue(arbitrage.workflow(idCf, finance).actions().peutEmettreAvis());
+        arbitrage.emettreAvisFinance(idCf, new AvisFinanceRequest("FAVORABLE_SOUS_RESERVE", "Sous réserve du budget"), finance);
+        assertFalse(arbitrage.workflow(idCf, finance).actions().peutEmettreAvis(), "Un seul avis par cycle");
     }
 
     private SessionUser session(String login, String role) {

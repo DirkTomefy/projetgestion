@@ -24,6 +24,9 @@ public final class Acces {
     public static final String CONTROLEUR_QUALITE = "ControleurQualite";
 
     /** Rôles propres au module Approvisionnement (RG-DRT-A05). */
+    /** Capacité tenue du poste (DAF titulaire ou délégué), pas un rôle : avis budgétaire Appro. */
+    public static final String CAPACITE_AVIS_FINANCE_APPRO = "AVIS_FINANCE_APPRO";
+
     public static final String[] ROLES_APPRO = {ACHETEUR, RESPONSABLE_APPRO, MAGASINIER, CONTROLEUR_QUALITE};
 
     private Acces() { }
