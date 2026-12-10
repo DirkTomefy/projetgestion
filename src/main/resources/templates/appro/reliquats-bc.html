@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<!--
+  État des reliquats d'un bon de commande (reste à livrer = qte_commandee − qte_acceptee_cumulee) — ApproPdfService.reliquats.
+  Variables : bc (CommandeLectureService.BcFicheDto), lignes (LigneReliquatDto), totalReliquatHt, aLivrer, abandonne
+  + communes (voir pdf-commun.html).
+-->
+<html xmlns:th="http://www.thymeleaf.org" lang="fr" th:with="e=${bc.entete()}">
+<head>
+<meta charset="UTF-8" />
+<title th:text="'Reliquats ' + ${e.reference()}">Reliquats</title>
+<style th:replace="~{appro/pdf-commun :: styles}"></style>
+</head>
+<body>
+<div th:replace="~{appro/pdf-commun :: pied}"></div>
+
+<table th:replace="~{appro/pdf-commun :: entete('État des reliquats', ${e.reference()},
+        'Au ' + ${fmt.date(editeLe.toLocalDate())}, ${'BC ' + fmt.libelle('bc', e.etat())})}"></table>
+
+<table class="blocs">
+  <tr>
+    <td><div th:replace="~{appro/pdf-commun :: fournisseur}"></div></td>
+    <td>
+      <div class="cadre droite">
+        <h2>Commande</h2>
+        <div th:text="'Commandé le ' + ${fmt.date(e.dateCommande())}">Date</div>
+        <div th:text="'Livraison prévue le ' + ${fmt.date(e.dateLivraisonPrevue())}">Livraison</div>
+        <div th:text="'Dépôt : ' + ${e.depot()}">Dépôt</div>
+        <div class="muted" th:text="'Acheteur : ' + ${bc.acheteur()}">Acheteur</div>
+      </div>
+    </td>
+  </tr>
+</table>
+
+<div class="alerte" th:if="${abandonne and aLivrer}">
+  Bon de commande <span th:text="${fmt.libelle('bc', e.etat()).toLowerCase()}">clôturé</span> : le reliquat ci-dessous est abandonné et ne sera plus livré.
+</div>
+<div class="note" th:if="${!aLivrer}">Aucun reliquat : toutes les quantités commandées ont été reçues et acceptées.</div>
+
+<h3>Quantités par article</h3>
+<table class="lignes">
+  <thead>
+    <tr>
+      <th style="width:4%">#</th>
+      <th style="width:13%">Réf.</th>
+      <th>Désignation</th>
+      <th class="num" style="width:10%">Commandé</th>
+      <th class="num" style="width:10%">Accepté</th>
+      <th class="num" style="width:10%">Reliquat</th>
+      <th style="width:7%">Unité</th>
+      <th class="num" style="width:12%">PU HT</th>
+      <th class="num" style="width:14%">Reliquat HT</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr th:each="l, it : ${lignes}">
+      <td th:text="${it.count}">1</td>
+      <td th:text="${l.sku()}">SKU</td>
+      <td th:text="${l.article()}">Article</td>
+      <td class="num" th:text="${fmt.qte(l.qteCommandee())}">0</td>
+      <td class="num" th:text="${fmt.qte(l.qteAcceptee())}">0</td>
+      <td class="num"><b th:text="${fmt.qte(l.reliquat())}">0</b></td>
+      <td th:text="${l.unite()}">u</td>
+      <td class="num" th:text="${fmt.montant(l.prixUnitaireHt())}">0</td>
+      <td class="num" th:text="${fmt.montant(l.valeurReliquatHt())}">0</td>
+    </tr>
+    <tr class="total">
+      <td colspan="8">Total du reliquat HT</td>
+      <td class="num" th:text="${fmt.montant(totalReliquatHt)}">0</td>
+    </tr>
+  </tbody>
+</table>
+
+<th:block th:if="${!bc.receptions().isEmpty()}">
+<h3>Réceptions enregistrées</h3>
+<table class="lignes">
+  <thead><tr><th>Réception</th><th>N° BL</th><th>Date</th><th>État</th></tr></thead>
+  <tbody>
+    <tr th:each="r : ${bc.receptions()}">
+      <td th:text="${r.reference()}">REC</td>
+      <td th:text="${r.numBl()}">BL</td>
+      <td th:text="${fmt.date(r.dateReception())}">date</td>
+      <td th:text="${fmt.libelle('reception', r.etat())}">Validée</td>
+    </tr>
+  </tbody>
+</table>
+</th:block>
+
+<div class="mentions" th:if="${aLivrer and !abandonne}">
+  <p>Merci de nous confirmer la date de livraison du reliquat en rappelant la référence
+     <b th:text="${e.reference()}">BC</b>. Les quantités refusées et retournées ne réduisent pas le reliquat.</p>
+</div>
+
+</body>
+</html>

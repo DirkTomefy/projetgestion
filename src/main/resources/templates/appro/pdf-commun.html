@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<!--
+  Fragments partagés par les PDF Approvisionnement (ApproPdfService) : styles A4 et en-tête.
+  Variables communes : entreprise { raisonSociale, adresse, nif, stat }, fournisseur { code, raisonSociale, adresse,
+  nif, stat, email, telephone }, editeLe (LocalDateTime), fmt (ApproPdfService.Format).
+  XHTML strict : toutes les balises fermées (openhtmltopdf).
+-->
+<html xmlns:th="http://www.thymeleaf.org" lang="fr">
+<head>
+<style th:fragment="styles">
+  @page { size: A4; margin: 16mm 14mm 18mm 14mm;
+          @bottom-left { content: element(pied); }
+          @bottom-right { content: "Page " counter(page) " / " counter(pages); font-size: 8pt; color: #777; } }
+  * { box-sizing: border-box; }
+  body { font-family: "Helvetica", "Arial", sans-serif; font-size: 9.5pt; color: #1a1a1a; margin: 0; }
+  table { border-collapse: collapse; width: 100%; }
+  .pied { position: running(pied); font-size: 7.5pt; color: #777; }
+  .entete td { vertical-align: top; }
+  .societe .nom { font-size: 14pt; font-weight: bold; }
+  .titre { text-align: right; }
+  .titre h1 { font-size: 16pt; margin: 0; letter-spacing: 1px; text-transform: uppercase; }
+  .titre .ref { font-size: 11pt; font-weight: bold; margin-top: 4px; }
+  .etat { display: inline-block; border: 1px solid #555; padding: 1px 6px; font-size: 8pt; text-transform: uppercase; margin-top: 4px; }
+  .muted { color: #666; }
+  .blocs { margin-top: 14px; }
+  .blocs td { width: 50%; vertical-align: top; padding: 0; }
+  .cadre { border: 1px solid #999; padding: 7px 9px; margin-right: 6px; min-height: 70px; }
+  .cadre.droite { margin-right: 0; margin-left: 6px; }
+  .cadre h2, h3 { font-size: 8.5pt; text-transform: uppercase; letter-spacing: .6px; color: #555; margin: 0 0 4px; }
+  h3 { margin-top: 16px; }
+  .infos { margin-top: 12px; }
+  .infos td { border: 1px solid #bbb; padding: 4px 6px; font-size: 8.5pt; }
+  .infos td.lib { background: #f1f1f1; width: 18%; font-weight: bold; }
+  .lignes { margin-top: 8px; }
+  .lignes th { background: #2b2b2b; color: #fff; font-size: 8.5pt; padding: 5px 6px; text-align: left; }
+  .lignes td { border-bottom: 1px solid #ddd; padding: 5px 6px; vertical-align: top; }
+  .lignes tr { page-break-inside: avoid; }
+  .lignes tr.total td { font-weight: bold; border-top: 2px solid #1a1a1a; border-bottom: none; }
+  .num { text-align: right; white-space: nowrap; }
+  .totaux { width: 45%; margin-left: 55%; margin-top: 10px; }
+  .totaux td { padding: 4px 6px; border-bottom: 1px solid #ddd; }
+  .totaux tr.fort td { font-weight: bold; font-size: 11pt; border-top: 2px solid #1a1a1a; border-bottom: none; }
+  .alerte { margin-top: 12px; border: 1px solid #b00; color: #8a0000; padding: 6px 9px; }
+  .note { margin-top: 12px; border: 1px solid #bbb; background: #f6f6f6; padding: 6px 9px; }
+  .mentions { margin-top: 18px; font-size: 8pt; color: #444; }
+  .signatures { margin-top: 26px; page-break-inside: avoid; }
+  .signatures td { width: 50%; vertical-align: top; padding-right: 14px; }
+  .signatures .zone { border-top: 1px solid #555; margin-top: 46px; padding-top: 3px; font-size: 8.5pt; }
+</style>
+</head>
+<body>
+
+<!-- En-tête : entreprise à gauche ; titre, référence, date et état à droite -->
+<table class="entete" th:fragment="entete(titre, reference, date, etat)">
+  <tr>
+    <td class="societe">
+      <div class="nom" th:text="${entreprise.raisonSociale}">Entreprise</div>
+      <div th:if="${entreprise.adresse != null}" th:text="${entreprise.adresse}">Adresse</div>
+      <div class="muted" th:if="${entreprise.nif != null}">NIF : <span th:text="${entreprise.nif}">—</span>
+        <span th:if="${entreprise.stat != null}"> · STAT : <span th:text="${entreprise.stat}">—</span></span></div>
+    </td>
+    <td class="titre">
+      <h1 th:text="${titre}">Titre</h1>
+      <div class="ref" th:text="${reference}">REF</div>
+      <div th:text="${date}">Date</div>
+      <div class="etat" th:if="${etat != null}" th:text="${etat}">État</div>
+    </td>
+  </tr>
+</table>
+
+<!-- Cadre fournisseur -->
+<div class="cadre" th:fragment="fournisseur">
+  <h2>Fournisseur</h2>
+  <div><b th:text="${fournisseur.raisonSociale}">Fournisseur</b> <span class="muted" th:text="'(' + ${fournisseur.code} + ')'">(code)</span></div>
+  <div th:if="${fournisseur.adresse != null}" th:text="${fournisseur.adresse}">Adresse</div>
+  <div class="muted" th:if="${fournisseur.nif != null}" th:text="'NIF : ' + ${fournisseur.nif}">NIF</div>
+  <div class="muted" th:if="${fournisseur.stat != null}" th:text="'STAT : ' + ${fournisseur.stat}">STAT</div>
+  <div class="muted" th:if="${fournisseur.email != null}" th:text="${fournisseur.email}">email</div>
+  <div class="muted" th:if="${fournisseur.telephone != null}" th:text="${fournisseur.telephone}">tél.</div>
+</div>
+
+<!-- Pied de page répété : date d'édition -->
+<div class="pied" th:fragment="pied" th:text="'Édité le ' + ${fmt.dateHeure(editeLe)} + ' — document généré par l\'ERP'">Édité le</div>
+
+</body>
+</html>
