@@ -160,7 +160,32 @@ public class ArbitrageConsultationService {
             AvisFinance avisCourant,
             boolean autoActe,
             boolean autoDemande,
-            ActionsDto actions
+            ActionsDto actions,
+            ApercuBudgetDto budget
+    ) {}
+
+    /**
+     * Aperçu de l'enveloppe budgétaire touchée par la consultation, calculé en direct (C1) : ce que la Finance
+     * doit voir AVANT d'émettre son avis. Le périmètre est figé sur la consultation (RG-ENG-02) : unité
+     * d'imputation × exercice × nature budgétaire. {@code alertes} signale tout ce qui pourrait prêter à
+     * confusion (repli INVESTISSEMENT → APPROVISIONNEMENT, budget absent, disponible insuffisant).
+     */
+    public record ApercuBudgetDto(
+            Integer idUniteImputation,
+            String uniteCode,
+            String uniteLibelle,
+            Integer exercice,
+            String natureBudget,
+            String natureRetenue,
+            boolean budgetExistant,
+            BigDecimal budgetValide,
+            BigDecimal engage,
+            BigDecimal disponible,
+            BigDecimal montantAchatHt,
+            BigDecimal disponibleApres,
+            int nbLignes,
+            int nbLignesImmobilisation,
+            List<String> alertes
     ) {}
 
     public record OffreClasseeDto(
@@ -376,6 +401,7 @@ public class ArbitrageConsultationService {
         }
         String motif = req == null || req.motif() == null || req.motif().isBlank() ? null : req.motif().trim();
         c.setMotifTransmissionFinance(motif);
+        actualiserNatureBudget(c, idUser);
         c.setEtat(Consultation.ETAT_EN_ATTENTE_FINANCE);
         consultationRepo.save(c);
         histoEtatService.tracer(TYPE_ENTITE, c.getId(), Consultation.ETAT_COMPAREE, Consultation.ETAT_EN_ATTENTE_FINANCE,
@@ -415,6 +441,7 @@ public class ArbitrageConsultationService {
         if (budgetPort == null) {
             throw new IllegalStateException("Service budgétaire (contrat C1) indisponible.");
         }
+        actualiserNatureBudget(c, su.getId());
         BudgetApproPort.SituationBudgetDto sit = budgetPort.situationAppro(c.getIdUniteImputation(), c.getExercice(), c.getNatureBudget());
         Selection reco = selectionRecommandee(c, ctx);
         BigDecimal montant = reco.montantHt();
@@ -901,7 +928,98 @@ public class ArbitrageConsultationService {
         return new WorkflowDto(nb, min, derogRequise, conditionOk,
                 ctx.recommandee == null ? null : ctx.recommandee.getId(),
                 reco.montantHt(), seuil(), niveau.code(), niveau.motifs(), ctx.avisCourant,
-                autoActe, autoDemande, actions);
+                autoActe, autoDemande, actions, apercuBudget(c, reco.montantHt(), ctx.avisCourant != null));
+    }
+
+    private static final String NATURE_APPRO = "APPROVISIONNEMENT";
+    private static final String NATURE_INVEST = "INVESTISSEMENT";
+
+    /** Nombre de lignes de la consultation et, parmi elles, d'immobilisations. */
+    private int[] compterLignes(Consultation c) {
+        return jdbc.query("""
+                SELECT COUNT(*), COUNT(*) FILTER (WHERE a.categorie = 'IMMOBILISATION')
+                FROM consultation_ligne cl JOIN article a ON a.id = cl.id_article
+                WHERE cl.id_consultation = ?""",
+                rs -> rs.next() ? new int[]{rs.getInt(1), rs.getInt(2)} : new int[]{0, 0}, c.getId());
+    }
+
+    private boolean budgetInvestissementValide(BudgetApproPort bp, Consultation c) {
+        BudgetApproPort.SituationBudgetDto invest = bp.situationAppro(c.getIdUniteImputation(), c.getExercice(), NATURE_INVEST);
+        return invest != null && invest.budgetExistant() && NATURE_INVEST.equals(invest.natureRetenue());
+    }
+
+    /**
+     * RG-ENG-02 appliquée aux budgets en place maintenant : INVESTISSEMENT si toutes les lignes sont des
+     * immobilisations et qu'un budget INVESTISSEMENT validé existe sur l'unité/exercice, sinon APPROVISIONNEMENT.
+     */
+    private String natureAttendue(Consultation c, BudgetApproPort bp, int[] lignes) {
+        return lignes[0] > 0 && lignes[1] == lignes[0] && budgetInvestissementValide(bp, c) ? NATURE_INVEST : NATURE_APPRO;
+    }
+
+    /**
+     * Tant qu'aucun avis Finance n'est émis, l'imputation suit les budgets validés (un budget INVESTISSEMENT validé
+     * après la création de la consultation est donc pris en compte). Appelée à la transmission et à l'avis ;
+     * ensuite la nature est figée : l'avis et le BC portent sur cette enveloppe.
+     */
+    private void actualiserNatureBudget(Consultation c, Integer idUser) {
+        BudgetApproPort bp = budgetPortProvider.getIfAvailable();
+        if (bp == null) return;
+        String actuelle = c.getNatureBudget() == null ? NATURE_APPRO : c.getNatureBudget();
+        String attendue = natureAttendue(c, bp, compterLignes(c));
+        if (actuelle.equals(attendue)) return;
+        c.setNatureBudget(attendue);
+        consultationRepo.save(c);
+        histoEtatService.tracer(TYPE_ENTITE, c.getId(), c.getEtat(), c.getEtat(), idUser, null,
+                "Imputation budgétaire " + actuelle + " → " + attendue + " (RG-ENG-02, budgets validés à date)");
+    }
+
+    /** Aperçu budgétaire (null si le contrat C1 est indisponible). Avant l'avis : imputation recalculée à date. */
+    private ApercuBudgetDto apercuBudget(Consultation c, BigDecimal montantHt, boolean avisEmis) {
+        BudgetApproPort budgetPort = budgetPortProvider.getIfAvailable();
+        if (budgetPort == null) return null;
+        int[] lignes = compterLignes(c);
+        String enregistree = c.getNatureBudget() == null ? NATURE_APPRO : c.getNatureBudget();
+        String nature = avisEmis ? enregistree : natureAttendue(c, budgetPort, lignes);
+        BudgetApproPort.SituationBudgetDto sit = budgetPort.situationAppro(c.getIdUniteImputation(), c.getExercice(), nature);
+        String[] unite = jdbc.query("SELECT code, libelle FROM unite_orga WHERE id = ?",
+                rs -> rs.next() ? new String[]{rs.getString(1), rs.getString(2)} : new String[]{"#" + c.getIdUniteImputation(), ""},
+                c.getIdUniteImputation());
+
+        BigDecimal montant = montantHt == null ? null : montantHt.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal dispo = sit.disponible() == null ? null : sit.disponible().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal dispoApres = dispo == null || montant == null ? null : dispo.subtract(montant).setScale(2, RoundingMode.HALF_UP);
+        String perimetre = unite[0] + " " + c.getExercice();
+
+        List<String> alertes = new ArrayList<>();
+        if (!Objects.equals(nature, sit.natureRetenue())) {
+            alertes.add("Aucun budget " + nature + " validé pour " + perimetre + " : la situation affichée est celle du budget "
+                    + sit.natureRetenue() + " (repli prévu par RG-ENG-02).");
+        }
+        if (!avisEmis && !nature.equals(enregistree)) {
+            alertes.add("Imputation mise à jour selon les budgets validés : " + enregistree + " → " + nature
+                    + ". Elle sera enregistrée à l'émission de l'avis.");
+        }
+        if (NATURE_APPRO.equals(nature) && lignes[1] > 0) {
+            if (lignes[1] < lignes[0]) {
+                alertes.add(lignes[1] + " ligne(s) sur " + lignes[0] + " sont des immobilisations : une consultation mixte reste sur "
+                        + "le budget APPROVISIONNEMENT. Pour imputer ces immobilisations sur INVESTISSEMENT, consultez-les à part.");
+            } else if (avisEmis && budgetInvestissementValide(budgetPort, c)) {
+                alertes.add("Cette consultation ne porte que sur des immobilisations : un budget INVESTISSEMENT a été validé pour "
+                        + perimetre + " après l'avis Finance, l'imputation reste celle de l'avis (APPROVISIONNEMENT).");
+            } else {
+                alertes.add("Cette consultation ne porte que sur des immobilisations mais elle est imputée sur le budget "
+                        + "APPROVISIONNEMENT : aucun budget INVESTISSEMENT validé pour " + perimetre + " (repli RG-ENG-02).");
+            }
+        }
+        if (!sit.budgetExistant()) {
+            alertes.add("Aucun budget validé pour " + perimetre + " : un avis favorable est impossible.");
+        } else if (dispoApres != null && dispoApres.signum() < 0) {
+            alertes.add("Le disponible ne couvre pas l'offre recommandée (manque " + dispoApres.negate().toPlainString()
+                    + " Ar) : seuls les avis « sous réserve » ou « défavorable » sont possibles.");
+        }
+        return new ApercuBudgetDto(c.getIdUniteImputation(), unite[0], unite[1], c.getExercice(), nature, sit.natureRetenue(),
+                sit.budgetExistant(), sit.budgetValide(), sit.engage(), dispo, montant, dispoApres,
+                lignes[0], lignes[1], alertes);
     }
 
     private String snapshot(Contexte ctx) {
