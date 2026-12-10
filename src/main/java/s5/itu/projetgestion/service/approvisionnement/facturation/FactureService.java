@@ -94,7 +94,7 @@ public class FactureService {
                                   BigDecimal prixBc, BigDecimal qteAccepteeCumulee, BigDecimal qteFactureeCumulee) {}
 
     public record LitigeDto(Integer id, Integer idLigne, String typeEcart, BigDecimal ecartQte, BigDecimal ecartPrix,
-                            String resolution, String motif, Integer idDocumentJustificatif, String debloquePar,
+                            String resolution, String motif, String motifResolution, Integer idDocumentJustificatif, String debloquePar,
                             LocalDateTime dateOuverture, LocalDateTime dateResolution) {}
 
     public record ImputationDto(Integer idAvoir, String referenceAvoir, String typeAvoir, BigDecimal montant,
@@ -257,7 +257,7 @@ public class FactureService {
         }
         jdbc.update("""
                 UPDATE litige_facture SET resolution = ?, id_user = ?, date_resolution = now(),
-                       motif = COALESCE(?, motif), id_document_justificatif = COALESCE(?, id_document_justificatif)
+                       motif_resolution = ?, id_document_justificatif = COALESCE(?, id_document_justificatif)
                 WHERE id_facture = ? AND resolution = 'OUVERT'""", resolution, su.getId(), motif, idDoc, id);
         passerValidee(id, "BLOQUEE_LITIGE", su.getId(),
                 ("EXCEPTION".equals(mode) ? "Déblocage par exception : " + motif : "Litige résolu par avoir")
@@ -429,12 +429,12 @@ public class FactureService {
                 rs.getBigDecimal("montant_ttc"), rs.getBigDecimal("pu_bc"), rs.getBigDecimal("qte_acceptee_cumulee"),
                 rs.getBigDecimal("qte_facturee_cumulee")), id);
         List<LitigeDto> litiges = jdbc.query("""
-                SELECT l.id, l.id_ligne, l.type_ecart, l.ecart_qte, l.ecart_prix, l.resolution, l.motif,
+                SELECT l.id, l.id_ligne, l.type_ecart, l.ecart_qte, l.ecart_prix, l.resolution, l.motif, l.motif_resolution,
                        l.id_document_justificatif, COALESCE(u.nom_complet, u.login) AS par, l.date_ouverture, l.date_resolution
                 FROM litige_facture l LEFT JOIN "user" u ON u.id = l.id_user WHERE l.id_facture = ? ORDER BY l.id""",
                 (rs, i) -> new LitigeDto(rs.getInt("id"), (Integer) rs.getObject("id_ligne"), rs.getString("type_ecart"),
                         rs.getBigDecimal("ecart_qte"), rs.getBigDecimal("ecart_prix"), rs.getString("resolution"),
-                        rs.getString("motif"), (Integer) rs.getObject("id_document_justificatif"), rs.getString("par"),
+                        rs.getString("motif"), rs.getString("motif_resolution"), (Integer) rs.getObject("id_document_justificatif"), rs.getString("par"),
                         rs.getTimestamp("date_ouverture").toLocalDateTime(),
                         rs.getTimestamp("date_resolution") == null ? null : rs.getTimestamp("date_resolution").toLocalDateTime()), id);
         List<ImputationDto> avoirs = jdbc.query("""

@@ -708,6 +708,7 @@ CREATE TABLE litige_facture (
     ecart_prix numeric(8,4),
     resolution VARCHAR(30) DEFAULT 'OUVERT' NOT NULL,
     motif text,
+    motif_resolution text,
     id_document_justificatif integer REFERENCES document(id),
     id_user integer REFERENCES "user"(id),
     date_ouverture TIMESTAMP DEFAULT now() NOT NULL,
