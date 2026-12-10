@@ -201,6 +201,8 @@ class ReceptionParTypeTest {
     @Test
     void unAutreEmployeNePeutRienFaire() {
         assertThrows(AccesRefuseException.class, () -> creerPar(autreEmploye, "", ligne(ligneService, 1, 0, null)));
+        assertThrows(AccesRefuseException.class, () -> receptions.creer(new ReceptionRequest(idBc, null, "", null, false, null,
+                List.of()), autreEmploye), "403 avant toute validation de contenu");
         assertThrows(AccesRefuseException.class, () -> receptions.preparationDemandeur(idBc, autreEmploye));
         assertTrue(receptions.servicesAAttester(null, autreEmploye).isEmpty());
         ReceptionFicheDto f = creerPar(demandeur, "", ligne(ligneService, 1, 0, null));

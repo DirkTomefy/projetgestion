@@ -152,7 +152,11 @@ public class ReceptionService {
     // ------------------------------------------------------------------ Saisie
 
     public ReceptionFicheDto creer(ReceptionRequest req, SessionUser su) {
-        if (su == null) throw new AccesRefuseException("Vous n'êtes pas habilité à saisir une réception.");
+        // Hors service Appro, seul le demandeur d'un service peut saisir (vérifié ligne à ligne plus bas)
+        if (su == null || (!Acces.aRole(su, ROLES_SAISIE)
+                && (req == null || req.lignes() == null || req.lignes().isEmpty()))) {
+            throw new AccesRefuseException("Vous n'êtes pas habilité à saisir une réception.");
+        }
         if (req == null || req.idBc() == null) throw new IllegalArgumentException("Le bon de commande est obligatoire.");
         Map<String, Object> bc = lireBc(req.idBc(), false);
         if (!ETATS_BC_RECEVABLES.contains((String) bc.get("etat"))) {

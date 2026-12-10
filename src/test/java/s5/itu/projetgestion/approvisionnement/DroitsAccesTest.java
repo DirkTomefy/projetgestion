@@ -29,6 +29,7 @@ import s5.itu.projetgestion.dto.auth.SessionUser;
 class DroitsAccesTest {
 
     @Autowired private WebApplicationContext wac;
+    @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
     private MockMvc mvc;
 
     @BeforeEach
@@ -171,6 +172,21 @@ class DroitsAccesTest {
     }
 
     // ------------------------------------------------------------------ utilitaires
+
+    @Test
+    void ibanMasqueHorsFinance() throws Exception {
+        Integer idTiers = jdbc.queryForObject("SELECT id_tiers FROM coordonnees_bancaires_tiers ORDER BY id LIMIT 1", Integer.class);
+        String complet = jdbc.queryForObject("SELECT iban FROM coordonnees_bancaires_tiers WHERE id_tiers = ? ORDER BY id LIMIT 1",
+                String.class, idTiers);
+        String chemin = "/api/appro/referentiels/fournisseurs/" + idTiers + "/ribs";
+        String finance = appel(get(chemin), "Finance").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(finance.contains(complet), "la Finance voit l'IBAN complet");
+        for (String role : new String[]{"Acheteur", "ResponsableAppro", "DG", "ADMIN"}) {
+            String json = appel(get(chemin), role).getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+            assertFalse(json.contains(complet), role + " ne doit pas recevoir l'IBAN complet");
+            assertTrue(json.contains("••••") && json.contains("\"ibanMasque\":true"), role + " : IBAN masqué");
+        }
+    }
 
     private MockHttpServletResponse appel(MockHttpServletRequestBuilder req, String... roles) throws Exception {
         SessionUser su = new SessionUser();

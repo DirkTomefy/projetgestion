@@ -211,9 +211,11 @@ INSERT INTO tiers (code, type, raison_sociale, adresse, email, telephone, delai_
 ON CONFLICT (code) DO NOTHING;
 
 -- RIB saisis par la Finance (RG-REF-A05) ; numéros fictifs
-INSERT INTO coordonnees_bancaires_tiers (id_tiers, banque, agence, titulaire, iban, date_debut, actif, id_user_saisie)
+-- date_saisie = date de début : sinon la garde anti-fraude RIB / paiement (RG-DRT-A02, 30 jours) empêcherait
+-- finance.daf de payer A, B ou C pendant un mois après le chargement du seed.
+INSERT INTO coordonnees_bancaires_tiers (id_tiers, banque, agence, titulaire, iban, date_debut, actif, id_user_saisie, date_saisie)
 SELECT t.id, r.banque, r.agence, t.raison_sociale, r.iban, DATE '2026-01-02', true,
-       (SELECT id FROM "user" WHERE login = 'finance.daf')
+       (SELECT id FROM "user" WHERE login = 'finance.daf'), TIMESTAMP '2026-01-02 09:00'
 FROM (VALUES
     ('FRS-A', 'Banque Demo 1', 'Analakely', 'MG46 0000 1000 0100 0000 0000 001'),
     ('FRS-B', 'Banque Demo 2', 'Toamasina', 'MG46 0000 2000 0200 0000 0000 002'),

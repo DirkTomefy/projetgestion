@@ -83,9 +83,10 @@ public class FournisseurReferentielController {
     // --- Coordonnées bancaires / RIB (RG-REF-A05 : écriture strictement réservée au rôle Finance, jamais ADMIN) ---
 
     @GetMapping("/{id}/ribs")
-    public List<CoordonneesBancairesTiers> listerRibs(@PathVariable Integer id, HttpSession session) {
-        Acces.exiger(session, Acces.ADMIN, Acces.DG, Acces.FINANCE, Acces.RESPONSABLE_APPRO, Acces.ACHETEUR);
-        return service.listerRibs(id);
+    public List<FournisseurReferentielService.RibDto> listerRibs(@PathVariable Integer id, HttpSession session) {
+        SessionUser su = Acces.exiger(session, Acces.ADMIN, Acces.DG, Acces.FINANCE, Acces.RESPONSABLE_APPRO, Acces.ACHETEUR);
+        // IBAN complet pour la Finance (saisie, paiement) ; masqué pour les autres lecteurs
+        return service.listerRibs(id, Acces.aRole(su, Acces.FINANCE));
     }
 
     @PostMapping("/{id}/ribs")
