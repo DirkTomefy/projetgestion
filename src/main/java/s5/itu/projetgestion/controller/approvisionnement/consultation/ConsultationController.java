@@ -11,8 +11,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import s5.itu.projetgestion.config.Acces;
+import s5.itu.projetgestion.err.AccesRefuseException;
 import s5.itu.projetgestion.config.AuditContext;
 import s5.itu.projetgestion.dto.auth.SessionUser;
+import s5.itu.projetgestion.service.approvisionnement.consultation.ArbitrageConsultationService;
 import s5.itu.projetgestion.service.approvisionnement.consultation.ConsultationService;
 
 @RestController
@@ -20,10 +22,13 @@ import s5.itu.projetgestion.service.approvisionnement.consultation.ConsultationS
 public class ConsultationController {
 
     private final ConsultationService service;
+    private final ArbitrageConsultationService arbitrage;
     private final ObjectMapper objectMapper;
 
-    public ConsultationController(ConsultationService service, ObjectMapper objectMapper) {
+    public ConsultationController(ConsultationService service, ArbitrageConsultationService arbitrage,
+                                  ObjectMapper objectMapper) {
         this.service = service;
+        this.arbitrage = arbitrage;
         this.objectMapper = objectMapper;
     }
 
@@ -52,8 +57,8 @@ public class ConsultationController {
 
     @GetMapping("/{id}")
     public ConsultationService.ConsultationDetailDto detail(@PathVariable Integer id, HttpSession session) {
-        lecture(session);
-        return service.detail(id);
+        SessionUser su = lecture(session);
+        return service.detail(id).avecWorkflow(arbitrage.workflow(id, su));
     }
 
     @PostMapping
@@ -154,9 +159,103 @@ public class ConsultationController {
         SessionUser su = Acces.exiger(session, Acces.ACHETEUR, Acces.RESPONSABLE_APPRO, Acces.FINANCE, Acces.DG);
         boolean exiger = req != null && Boolean.TRUE.equals(req.exiger());
         String motif = req == null ? null : req.motif();
-        var dto = service.definirExigerArbitrageDg(id, exiger, motif, Acces.aRole(su, Acces.DG), su.getId());
+        service.definirExigerArbitrageDg(id, exiger, motif, Acces.aRole(su, Acces.DG), su.getId());
+        if (exiger) {
+            arbitrage.escaladerSiAvisEmis(id, su.getId());
+        }
+        var dto = service.detail(id).avecWorkflow(arbitrage.workflow(id, su));
         AuditContext.annoter(request, "CONSULTATION", id,
                 (exiger ? "Escalade arbitrage DG sur " : "Levée arbitrage DG sur ") + dto.reference());
+        return dto;
+    }
+
+    // --- P3 : comparateur global, dérogation, avis Finance, arbitrage ---
+
+    @GetMapping("/{id}/comparateur")
+    public ArbitrageConsultationService.ComparateurGlobalDto comparateur(@PathVariable Integer id, HttpSession session) {
+        SessionUser su = lecture(session);
+        return arbitrage.comparateur(id, su);
+    }
+
+    @GetMapping("/{id}/workflow")
+    public ArbitrageConsultationService.WorkflowDto workflow(@PathVariable Integer id, HttpSession session) {
+        SessionUser su = lecture(session);
+        return arbitrage.workflow(id, su);
+    }
+
+    @PutMapping(value = "/{id}/derogation", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ConsultationService.ConsultationDetailDto derogationJson(
+            @PathVariable Integer id,
+            @RequestBody ArbitrageConsultationService.DerogationRequest req,
+            HttpSession session,
+            HttpServletRequest request) {
+        SessionUser su = ecriture(session);
+        return apresDerogation(id, req, null, su, request);
+    }
+
+    @PutMapping(value = "/{id}/derogation", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ConsultationService.ConsultationDetailDto derogationMultipart(
+            @PathVariable Integer id,
+            @RequestPart("data") String dataJson,
+            @RequestPart(value = "fichier", required = false) MultipartFile fichier,
+            HttpSession session,
+            HttpServletRequest request) {
+        SessionUser su = ecriture(session);
+        ArbitrageConsultationService.DerogationRequest req;
+        try {
+            req = objectMapper.readValue(dataJson, ArbitrageConsultationService.DerogationRequest.class);
+        } catch (JacksonException e) {
+            throw new IllegalArgumentException("Données de dérogation JSON invalides : " + e.getMessage());
+        }
+        return apresDerogation(id, req, fichier, su, request);
+    }
+
+    @PostMapping("/{id}/transmettre-finance")
+    public ConsultationService.ConsultationDetailDto transmettreFinance(
+            @PathVariable Integer id,
+            @RequestBody(required = false) ArbitrageConsultationService.TransmissionFinanceRequest req,
+            HttpSession session,
+            HttpServletRequest request) {
+        SessionUser su = ecriture(session);
+        arbitrage.transmettreFinance(id, req, su.getId());
+        var dto = service.detail(id).avecWorkflow(arbitrage.workflow(id, su));
+        AuditContext.annoter(request, "CONSULTATION", id, "Transmission Finance " + dto.reference());
+        return dto;
+    }
+
+    @PostMapping("/{id}/avis-finance")
+    public ConsultationService.ConsultationDetailDto avisFinance(
+            @PathVariable Integer id,
+            @RequestBody ArbitrageConsultationService.AvisFinanceRequest req,
+            HttpSession session,
+            HttpServletRequest request) {
+        SessionUser su = Acces.connecte(session); // DAF titulaire ou délégué : contrôle dans le service
+        arbitrage.emettreAvisFinance(id, req, su);
+        var dto = service.detail(id).avecWorkflow(arbitrage.workflow(id, su));
+        AuditContext.annoter(request, "CONSULTATION", id, "Avis Finance sur " + dto.reference());
+        return dto;
+    }
+
+    @PostMapping("/{id}/arbitrer")
+    public ArbitrageConsultationService.ArbitrageResultatDto arbitrer(
+            @PathVariable Integer id,
+            @RequestBody ArbitrageConsultationService.ArbitrageRequest req,
+            HttpSession session,
+            HttpServletRequest request) {
+        SessionUser su = Acces.connecte(session); // Resp. Appro ou DG (titulaire/délégué) : contrôle fin dans le service
+        var res = arbitrage.arbitrer(id, req, su);
+        AuditContext.annoter(request, "CONSULTATION", id,
+                "Arbitrage " + res.decision().getChoix() + " sur " + res.reference());
+        return res;
+    }
+
+    private ConsultationService.ConsultationDetailDto apresDerogation(
+            Integer id, ArbitrageConsultationService.DerogationRequest req, MultipartFile fichier,
+            SessionUser su, HttpServletRequest request) {
+        arbitrage.definirDerogation(id, req, fichier, su.getId());
+        var dto = service.detail(id).avecWorkflow(arbitrage.workflow(id, su));
+        AuditContext.annoter(request, "CONSULTATION", id,
+                (Boolean.TRUE.equals(dto.derogation()) ? "Dérogation " : "Retrait dérogation ") + dto.reference());
         return dto;
     }
 
@@ -168,8 +267,17 @@ public class ConsultationController {
         }
     }
 
-    private static SessionUser lecture(HttpSession session) {
-        return Acces.exiger(session, Acces.ADMIN, Acces.DG, Acces.FINANCE, Acces.RESPONSABLE_APPRO, Acces.ACHETEUR);
+    /**
+     * Lecture : rôles Appro, Finance, DG et ADMIN ; plus le DAF ou son délégué, qui doit ouvrir la consultation
+     * pour émettre l'avis budgétaire même sans rôle Finance.
+     */
+    private SessionUser lecture(HttpSession session) {
+        SessionUser su = Acces.connecte(session);
+        if (Acces.aRole(su, Acces.ADMIN, Acces.DG, Acces.RESPONSABLE_APPRO, Acces.ACHETEUR)
+                || arbitrage.estAutoriteAvisFinance(su.getId())) {
+            return su;
+        }
+        throw new AccesRefuseException("Accès réservé aux acheteurs, au Responsable Appro, au DAF et au DG.");
     }
 
     /** Matrice §2.2 : consultation et pro-formas par l'Acheteur (●) ou le Responsable Appro (○) — pas l'ADMIN technique. */

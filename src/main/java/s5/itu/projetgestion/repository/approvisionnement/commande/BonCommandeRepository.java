@@ -15,6 +15,8 @@ public interface BonCommandeRepository extends JpaRepository<BonCommande, Intege
 
     List<BonCommande> findByIdConsultationOrderByIdAsc(Integer idConsultation);
 
+    List<BonCommande> findByIdDecisionOrderByIdAsc(Integer idDecision);
+
     @Query("SELECT COALESCE(SUM(bc.montantEngageHt), 0) FROM BonCommande bc " +
            "WHERE bc.idUniteImputation = :idUnite " +
            "AND bc.exercice = :exercice " +

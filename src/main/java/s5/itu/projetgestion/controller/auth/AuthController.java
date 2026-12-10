@@ -18,6 +18,10 @@ import s5.itu.projetgestion.dto.auth.SessionUser;
 import s5.itu.projetgestion.err.AuthException;
 import s5.itu.projetgestion.model.auth.User;
 import s5.itu.projetgestion.service.auth.AuthService;
+import s5.itu.projetgestion.service.approvisionnement.consultation.ArbitrageConsultationService;
+import org.springframework.beans.factory.ObjectProvider;
+import java.util.ArrayList;
+import java.util.List;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -29,11 +33,14 @@ public class AuthController {
     private final AuthService authService;
     private final UtilisateurService utilisateurService;
     private final UserRepository userRepository;
+    private final ObjectProvider<ArbitrageConsultationService> arbitrageProvider;
 
-    public AuthController(AuthService authService, UtilisateurService utilisateurService, UserRepository userRepository) {
+    public AuthController(AuthService authService, UtilisateurService utilisateurService, UserRepository userRepository,
+                          ObjectProvider<ArbitrageConsultationService> arbitrageProvider) {
         this.authService = authService;
         this.utilisateurService = utilisateurService;
         this.userRepository = userRepository;
+        this.arbitrageProvider = arbitrageProvider;
     }
 
     // -----------------------------------------------------------------
@@ -92,6 +99,7 @@ public class AuthController {
         try {
             User user = authService.authenticate(req.login(), req.password());
             SessionUser su = SessionUser.from(user);
+            su.setCapacites(capacites(su));
             session.setAttribute(SessionKeys.CURRENT_USER, su);
 
             Map<String, Object> body = new LinkedHashMap<>();
@@ -142,11 +150,24 @@ public class AuthController {
         body.put("authenticated", su != null);
         body.put("session", sessionInfo);
         if (su != null) {
+            su.setCapacites(capacites(su));
             body.put("user", su);
         }
 
         return su == null
                 ? ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(body)
                 : ResponseEntity.ok(body);
+    }
+
+    /** Capacités tenues du poste occupé (le front s'en sert comme de rôles pour ses menus et boutons). */
+    private List<String> capacites(SessionUser su) {
+        List<String> c = new ArrayList<>();
+        try {
+            ArbitrageConsultationService arbitrage = arbitrageProvider.getIfAvailable();
+            if (arbitrage != null && arbitrage.estAutoriteAvisFinance(su.getId())) c.add(Acces.CAPACITE_AVIS_FINANCE_APPRO);
+        } catch (RuntimeException ignored) {
+            // politique ou organigramme indisponible : aucune capacité, le back reste l'autorité
+        }
+        return c;
     }
 }

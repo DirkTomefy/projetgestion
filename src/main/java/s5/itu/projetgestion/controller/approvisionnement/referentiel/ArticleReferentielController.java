@@ -16,7 +16,7 @@ import s5.itu.projetgestion.service.approvisionnement.referentiel.ArticleReferen
 public class ArticleReferentielController {
 
     private static final String[] ROLES_LECTURE = {
-            Acces.ADMIN, Acces.DG, Acces.FINANCE, Acces.RESPONSABLE_APPRO,
+            Acces.ADMIN, Acces.DG, Acces.RESPONSABLE_APPRO,
             Acces.ACHETEUR, Acces.MAGASINIER, Acces.CONTROLEUR_QUALITE
     };
     private static final String[] ROLES_ECRITURE = {

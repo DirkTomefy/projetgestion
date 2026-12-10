@@ -21,6 +21,9 @@ public class AuditService {
 
     private static final Logger log = LoggerFactory.getLogger(AuditService.class);
 
+    /** Modules du journal (RG-SOC-05) : déduits du chemin de l'API. */
+    public static final List<String> MODULES = List.of("RH", "APPROVISIONNEMENT");
+
     /** Libellés lisibles des actions (méthode + motif d'URL), du plus précis au plus général. */
     private static final List<String[]> LIBELLES = List.of(
             new String[]{"POST", "/auth/login", "Connexion"},
@@ -91,9 +94,29 @@ public class AuditService {
             new String[]{"POST", "/api/delegations?/\\d+/annuler", "Fin d'une délégation"},
             new String[]{"*", "/api/appro/referentiels/.*", "Référentiels approvisionnement"},
             new String[]{"*", "/api/appro/politique.*", "Politique d'approvisionnement"},
+            new String[]{"POST", "/api/appro/demandes", "Création d'une demande d'achat"},
+            new String[]{"POST", "/api/appro/demandes/\\d+/soumettre", "Soumission d'une demande d'achat"},
+            new String[]{"POST", "/api/appro/demandes/\\d+/valider", "Validation N+1 d'une demande d'achat"},
+            new String[]{"POST", "/api/appro/demandes/\\d+/refuser", "Refus N+1 d'une demande d'achat"},
+            new String[]{"POST", "/api/appro/demandes/\\d+/annuler", "Annulation d'une demande d'achat"},
+            new String[]{"POST", "/api/appro/demandes/\\d+/lignes/\\d+/annuler", "Annulation d'une ligne de demande d'achat"},
+            new String[]{"POST", "/api/appro/demandes/\\d+/lignes/\\d+/servir-stock", "Service sur stock d'une ligne de DA"},
+            new String[]{"POST", "/api/appro/demandes/\\d+/confirmer-reception", "Confirmation de réception interne"},
             new String[]{"*", "/api/appro/demandes.*", "Demande d'achat"},
             new String[]{"*", "/api/appro/consultations.*", "Consultation fournisseurs"},
             new String[]{"*", "/api/appro/commandes.*", "Bon de commande"},
+            new String[]{"*", "/api/appro/receptions.*", "Réception fournisseur"},
+            new String[]{"*", "/api/appro/reclamations.*", "Réclamation fournisseur"},
+            new String[]{"*", "/api/appro/retours.*", "Bon de retour"},
+            new String[]{"*", "/api/appro/factures.*", "Facture fournisseur"},
+            new String[]{"*", "/api/appro/litiges.*", "Litige facture"},
+            new String[]{"*", "/api/appro/avoirs.*", "Avoir fournisseur"},
+            new String[]{"*", "/api/appro/paiements.*", "Paiement fournisseur"},
+            new String[]{"*", "/api/appro/inventaires.*", "Inventaire"},
+            new String[]{"*", "/api/appro/immobilisations.*", "Immobilisation"},
+            new String[]{"*", "/api/appro/mouvements.*", "Mouvement de stock"},
+            new String[]{"POST", "/api/appro/stocks/transfert", "Transfert de stock"},
+            new String[]{"POST", "/api/appro/stocks/rebut", "Mise au rebut"},
             new String[]{"*", "/api/appro/stocks.*", "Mouvement de stock"}
     );
 

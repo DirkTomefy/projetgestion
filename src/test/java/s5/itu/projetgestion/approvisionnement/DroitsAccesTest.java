@@ -78,7 +78,7 @@ class DroitsAccesTest {
     void consultationsReserveesAuxAcheteursPourLaGestion() throws Exception {
         assertEquals(403, appel(get("/api/appro/consultations"), "Magasinier").getStatus());
         assertEquals(403, appel(get("/api/appro/consultations"), "Employe").getStatus());
-        assertEquals(200, appel(get("/api/appro/consultations"), "Finance").getStatus());
+        assertEquals(403, appel(get("/api/appro/consultations"), "Finance").getStatus(), "Rôle Finance sans le poste DAF");
         assertEquals(403, appel(json(post("/api/appro/consultations")), "ADMIN").getStatus(), "ADMIN technique ne consulte pas");
         assertEquals(403, appel(json(post("/api/appro/consultations")), "Finance").getStatus());
         assertNotEquals(403, appel(json(post("/api/appro/consultations")), "Acheteur").getStatus());
@@ -105,7 +105,7 @@ class DroitsAccesTest {
     void referentiels() throws Exception {
         assertEquals(403, appel(get("/api/appro/referentiels/articles"), "Employe").getStatus());
         assertEquals(200, appel(get("/api/appro/referentiels/articles"), "Acheteur").getStatus());
-        assertEquals(200, appel(get("/api/appro/referentiels/articles"), "Finance").getStatus());
+        assertEquals(403, appel(get("/api/appro/referentiels/articles"), "Finance").getStatus(), "Articles : service Appro");
         assertEquals(403, appel(get("/api/appro/referentiels/depots"), "Employe").getStatus());
         assertEquals(200, appel(get("/api/appro/referentiels/depots"), "Acheteur").getStatus());
         assertEquals(200, appel(get("/api/appro/referentiels/depots"), "Finance").getStatus());
@@ -120,6 +120,31 @@ class DroitsAccesTest {
         assertEquals(403, appel(json(post("/api/appro/referentiels/fournisseurs/1/ribs")), "Acheteur").getStatus(), "RIB : Finance uniquement");
         assertEquals(403, appel(json(post("/api/appro/referentiels/fournisseurs/1/ribs")), "ADMIN").getStatus(), "ADMIN technique exclu des RIB (RG-REF-A05)");
         assertNotEquals(403, appel(json(post("/api/appro/referentiels/fournisseurs/1/ribs")), "Finance").getStatus(), "Finance autorisée sur les RIB");
+    }
+
+    @Test
+    void chaqueServiceVoitSesDocuments() throws Exception {
+        // Documents comptables : Finance et DG, pas le service Appro
+        for (String url : List.of("/api/appro/factures", "/api/appro/avoirs", "/api/appro/paiements")) {
+            assertEquals(200, appel(get(url), "Finance").getStatus(), url);
+            assertEquals(200, appel(get(url), "DG").getStatus(), url);
+            for (String role : List.of("ResponsableAppro", "Acheteur", "Magasinier", "ControleurQualite")) {
+                assertEquals(403, appel(get(url), role).getStatus(), url + " / " + role);
+            }
+        }
+        // Documents logistiques : service Appro et DG, pas la Finance
+        for (String url : List.of("/api/appro/receptions", "/api/appro/retours", "/api/appro/reclamations")) {
+            assertEquals(200, appel(get(url), "Magasinier").getStatus(), url);
+            assertEquals(200, appel(get(url), "DG").getStatus(), url);
+            assertEquals(403, appel(get(url), "Finance").getStatus(), url);
+        }
+        assertEquals(403, appel(get("/api/appro/demandes?onglet=a-traiter"), "Finance").getStatus());
+        // Partagés : BC (engagement), stocks et inventaires (valorisation, validation RG-INV), fournisseurs (RIB)
+        for (String url : List.of("/api/appro/commandes", "/api/appro/stocks", "/api/appro/inventaires",
+                "/api/appro/referentiels/fournisseurs")) {
+            assertEquals(200, appel(get(url), "Finance").getStatus(), url);
+            assertEquals(200, appel(get(url), "ResponsableAppro").getStatus(), url);
+        }
     }
 
     @Test

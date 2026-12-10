@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import s5.itu.projetgestion.model.notification.Notification;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -25,6 +26,9 @@ public interface NotificationRepository extends JpaRepository<Notification, Inte
     Optional<Notification> findByIdAndUtilisateur_Id(Integer id, Integer idUser);
 
     boolean existsByUtilisateur_IdAndTypeAndLien(Integer idUser, String type, String lien);
+
+    boolean existsByUtilisateur_IdAndTypeAndLienAndDateCreationGreaterThanEqual(Integer idUser, String type, String lien,
+                                                                                LocalDateTime depuis);
 
     @Modifying
     @Query("UPDATE Notification n SET n.lu = TRUE WHERE n.utilisateur.id = :idUser AND n.lu = FALSE")
