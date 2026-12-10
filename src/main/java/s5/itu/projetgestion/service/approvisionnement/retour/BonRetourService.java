@@ -113,7 +113,12 @@ public class BonRetourService implements BonRetourSyncPort {
         if (!"VALIDEE".equals(rec.get(0).get("etat"))) {
             throw new IllegalStateException("Seule une réception validée peut faire l'objet d'un retour.");
         }
-        if (req.idReclamation() != null) {
+        // Un retour est la suite d'une réclamation : on réclame d'abord, on retourne ensuite.
+        if (req.idReclamation() == null) {
+            throw new IllegalArgumentException("Un retour doit être rattaché à une réclamation ouverte sur cette réception : "
+                    + "enregistrez d'abord la réclamation.");
+        }
+        {
             List<Map<String, Object>> rc = jdbc.queryForList(
                     "SELECT id_reception, statut, reference FROM reclamation_fournisseur WHERE id = ?", req.idReclamation());
             if (rc.isEmpty()) throw new IllegalArgumentException("Réclamation introuvable : #" + req.idReclamation());

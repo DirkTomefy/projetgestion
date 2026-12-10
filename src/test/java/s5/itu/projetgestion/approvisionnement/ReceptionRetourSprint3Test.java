@@ -407,9 +407,18 @@ class ReceptionRetourSprint3Test {
         return receptionService.valider(creerReception("90", "10", false, null).entete().id(), null, magasinier).entete().id();
     }
 
+    /** Sans réclamation précisée, rattache le retour à la réclamation ouverte de la réception (créée au besoin). */
     private BonRetourRequest retour(int idRec, Integer idReclamation, String suite, int idLigne, String qte) {
+        if (idReclamation == null) idReclamation = reclamationOuverte(idRec, idLigne);
         return new BonRetourRequest(idRec, idReclamation, suite, "Retour pièces défectueuses", null,
                 List.of(new BonRetourService.LigneRequest(idLigne, new BigDecimal(qte))));
+    }
+
+    private int reclamationOuverte(int idRec, int idLigne) {
+        List<Integer> ids = jdbc.queryForList(
+                "SELECT id FROM reclamation_fournisseur WHERE id_reception = ? AND statut <> 'CLOTUREE' ORDER BY id", Integer.class, idRec);
+        if (!ids.isEmpty()) return ids.get(0);
+        return reclamationService.creer(new ReclamationRequest(idRec, idLigne, "DEFAUT", "Pièces défectueuses"), magasinier).id();
     }
 
     private int ligneReception(int idRec) {

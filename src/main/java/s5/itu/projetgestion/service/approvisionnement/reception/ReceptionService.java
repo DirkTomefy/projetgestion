@@ -549,6 +549,10 @@ public class ReceptionService {
         boolean quarantaine = f.lignes().stream().anyMatch(l -> enQuarantaine(l).signum() > 0);
         boolean bcOuvert = !Set.of("CLOTURE", "ANNULE").contains((String) r.get("etat_bc"));
         boolean saisie = Acces.aRole(su, ROLES_SAISIE);
+        // Pas de retour sans réclamation ouverte sur la réception (le retour en est la suite).
+        boolean reclamationOuverte = validee && Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM reclamation_fournisseur WHERE id_reception = ? AND statut <> 'CLOTUREE')",
+                Boolean.class, id));
         ActionsReceptionDto a = new ActionsReceptionDto(
                 (brouillon && saisie) || (enCq && cqAutre),
                 brouillon && saisie,
@@ -556,7 +560,8 @@ public class ReceptionService {
                 (brouillon || enCq) && saisie,
                 validee && quarantaine && bcOuvert && Acces.aRole(su, Acces.CONTROLEUR_QUALITE, Acces.RESPONSABLE_APPRO),
                 validee && Acces.aRole(su, Acces.MAGASINIER, Acces.CONTROLEUR_QUALITE, Acces.ACHETEUR, Acces.RESPONSABLE_APPRO),
-                validee && quarantaine && Acces.aRole(su, Acces.MAGASINIER, Acces.CONTROLEUR_QUALITE, Acces.RESPONSABLE_APPRO));
+                validee && quarantaine && reclamationOuverte
+                        && Acces.aRole(su, Acces.MAGASINIER, Acces.CONTROLEUR_QUALITE, Acces.RESPONSABLE_APPRO));
         return new ReceptionFicheDto(e, f.motifSurplus(), f.lignes(), a);
     }
 

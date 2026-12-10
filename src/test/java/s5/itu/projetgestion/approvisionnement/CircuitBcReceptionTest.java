@@ -173,8 +173,12 @@ class CircuitBcReceptionTest {
         assertThrows(IllegalStateException.class, () -> receptions.valider(r.entete().id(), null, magasinier), "2e validation → 409");
 
         var fiche = receptions.fiche(r.entete().id(), resp);
-        assertTrue(fiche.actions().peutRetourner());
+        assertFalse(fiche.actions().peutRetourner(), "Pas de retour sans réclamation");
         assertTrue(fiche.actions().peutRequalifier());
+        int idRl = fiche.lignes().get(0).id();
+        assertThrows(IllegalArgumentException.class, () -> retours.creer(retour(r.entete().id(), null, idRl, 1), magasinier));
+        reclamations.creer(new ReclamationService.ReclamationRequest(r.entete().id(), idRl, "DEFAUT", "5 sacs abîmés"), magasinier);
+        assertTrue(receptions.fiche(r.entete().id(), resp).actions().peutRetourner());
         var prep = receptions.preparation(idBc);
         assertEquals(0, bd(45).compareTo(prep.lignes().get(0).reliquat()));
     }
@@ -242,20 +246,21 @@ class CircuitBcReceptionTest {
                 SELECT COUNT(*) FROM mouvement_stock WHERE type = 'TRANSFERT' AND type_origine = 'REQUALIFICATION' AND id_origine = ?""",
                 Integer.class, idRl));
 
-        // Retour : 6 restent en quarantaine ; 7 → 409 ; 3 → OK, reliquat inchangé
-        assertThrows(IllegalStateException.class, () -> retours.creer(retour(idRec, idRl, 7), magasinier));
-        var br = retours.creer(retour(idRec, idRl, 3), magasinier);
-        retours.valider(br.entete().id(), br.entete().version(), magasinier);
-        assertEquals(0, bd(52).compareTo(qteAccepteeCumulee(idLigneBc)), "Le retour ne touche pas au reliquat");
-        assertThrows(IllegalStateException.class, () -> receptions.requalifier(idRl,
-                new ReceptionService.RequalificationRequest(bd(4), "Trop"), cq), "Seules 3 restent en quarantaine");
-
         // Réclamation MANQUANT (BL 60, reçus 58) : la note baisse d'un point
         assertThrows(IllegalArgumentException.class, () -> reclamations.creer(
                 new ReclamationService.ReclamationRequest(idRec, null, "MANQUANT", "Sans ligne"), acheteur));
         var rec = reclamations.creer(new ReclamationService.ReclamationRequest(idRec, idRl, "MANQUANT", "2 sacs manquants"), acheteur);
         assertEquals("OUVERTE", rec.statut());
         assertEquals(0, new BigDecimal("16.93").compareTo(noteQualite(idTiers)), "20 × 52 / 58 − 1");
+
+        // Retour (suite de la réclamation) : 6 restent en quarantaine ; 7 → 409 ; 3 → OK, reliquat inchangé
+        assertThrows(IllegalStateException.class, () -> retours.creer(retour(idRec, rec.id(), idRl, 7), magasinier));
+        var br = retours.creer(retour(idRec, rec.id(), idRl, 3), magasinier);
+        retours.valider(br.entete().id(), br.entete().version(), magasinier);
+        assertEquals(0, bd(52).compareTo(qteAccepteeCumulee(idLigneBc)), "Le retour ne touche pas au reliquat");
+        assertThrows(IllegalStateException.class, () -> receptions.requalifier(idRl,
+                new ReceptionService.RequalificationRequest(bd(4), "Trop"), cq), "Seules 3 restent en quarantaine");
+
     }
 
     // ------------------------------------------------------------------ Clôture / annulation
@@ -337,8 +342,8 @@ class CircuitBcReceptionTest {
                 List.of(new ReceptionService.LigneRequest(idLigneBc, bd(bl), bd(recue), bd(acc), bd(ref), null, null, null, motifRefus)));
     }
 
-    private static BonRetourService.BonRetourRequest retour(int idReception, int idLigne, int qte) {
-        return new BonRetourService.BonRetourRequest(idReception, null, "REMPLACEMENT", "Défaut", null,
+    private static BonRetourService.BonRetourRequest retour(int idReception, Integer idReclamation, int idLigne, int qte) {
+        return new BonRetourService.BonRetourRequest(idReception, idReclamation, "REMPLACEMENT", "Défaut", null,
                 List.of(new BonRetourService.LigneRequest(idLigne, bd(qte))));
     }
 
