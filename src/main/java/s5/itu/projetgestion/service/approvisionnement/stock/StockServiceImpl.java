@@ -81,7 +81,7 @@ public class StockServiceImpl implements StockService {
         if (cmd == null) {
             throw new IllegalArgumentException("La commande d'entrée de stock est obligatoire.");
         }
-        if (!"ENTREE_INITIALE".equals(cmd.type()) && !"RECEPTION".equals(cmd.type())) {
+        if (!"ENTREE_INITIALE".equals(cmd.type()) && !"RECEPTION".equals(cmd.type()) && !"RETOUR_INTERNE".equals(cmd.type())) {
             throw new IllegalArgumentException("Type de mouvement d'entrée invalide : " + cmd.type());
         }
         if (cmd.idUser() == null) {
@@ -99,6 +99,10 @@ public class StockServiceImpl implements StockService {
 
         BigDecimal qteEntree = qte(cmd.quantiteBase());
         boolean estDisponible = EMPL_DISPONIBLE.equals(dest.type());
+        // Article rapporté par le demandeur (défaut signalé) : il ne revient qu'en quarantaine, à coût nul
+        if ("RETOUR_INTERNE".equals(cmd.type()) && !EMPL_QUARANTAINE.equals(dest.type())) {
+            throw new IllegalArgumentException("Un retour interne ne peut entrer qu'en emplacement QUARANTAINE.");
+        }
 
         BigDecimal coutMvt;
         BigDecimal valeurMvt;
@@ -501,10 +505,14 @@ public class StockServiceImpl implements StockService {
                         + "JOIN reception r ON r.id = rl.id_reception WHERE rl.id = ANY(?)";
                 case "BON_RETOUR" -> "SELECT id AS cle, id, reference FROM bon_retour WHERE id = ANY(?)";
                 case "INVENTAIRE" -> "SELECT id AS cle, id, reference FROM inventaire WHERE id = ANY(?)";
+                case "SIGNALEMENT_DEFAUT" -> "SELECT sd.id AS cle, da.id, da.reference FROM signalement_defaut sd "
+                        + "JOIN demande_achat_ligne dal ON dal.id = sd.id_da_ligne "
+                        + "JOIN demande_achat da ON da.id = dal.id_da WHERE sd.id = ANY(?)";
                 default -> null;
             };
             if (sql == null) return;
-            String typeDoc = "REQUALIFICATION".equals(type) ? "RECEPTION" : type;
+            String typeDoc = "REQUALIFICATION".equals(type) ? "RECEPTION"
+                    : "SIGNALEMENT_DEFAUT".equals(type) ? "DEMANDE_ACHAT" : type;
             jdbc.query(con -> {
                 var ps = con.prepareStatement(sql);
                 ps.setArray(1, con.createArrayOf("integer", ids.toArray()));

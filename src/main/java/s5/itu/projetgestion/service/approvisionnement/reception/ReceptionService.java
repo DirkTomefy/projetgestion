@@ -119,7 +119,8 @@ public class ReceptionService {
                                     String unite, BigDecimal qteCommandee, BigDecimal qteAccepteeCumulee,
                                     BigDecimal qteBl, BigDecimal qteRecue, BigDecimal qteAcceptee,
                                     BigDecimal qteRefusee, BigDecimal qteRequalifiee, BigDecimal qteRetournee,
-                                    String numeroLot, LocalDate dateExpiration, String motifRefus) {}
+                                    String numeroLot, LocalDate dateExpiration, String motifRefus,
+                                    BigDecimal qteReintegree) {}
 
     public record ActionsReceptionDto(boolean peutModifier, boolean peutEnvoyerAuControle, boolean peutValider,
                                       boolean peutAnnuler, boolean peutRequalifier, boolean peutReclamer,
@@ -390,7 +391,7 @@ public class ReceptionService {
         }
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 SELECT rl.id, rl.id_reception, rl.id_bc_ligne, rl.id_article, rl.id_unite, rl.qte_refusee,
-                       rl.qte_requalifiee, rl.numero_lot, r.reference, r.etat, r.id_bc, r.id_depot
+                       rl.qte_requalifiee, rl.qte_reintegree, rl.numero_lot, r.reference, r.etat, r.id_bc, r.id_depot
                 FROM reception_ligne rl JOIN reception r ON r.id = rl.id_reception
                 WHERE rl.id = ? FOR UPDATE OF rl""", idReceptionLigne);
         if (rows.isEmpty()) {
@@ -411,8 +412,11 @@ public class ReceptionService {
         BigDecimal retourne = jdbc.queryForObject(
                 "SELECT COALESCE(SUM(quantite), 0) FROM bon_retour_ligne WHERE id_reception_ligne = ?",
                 BigDecimal.class, idReceptionLigne);
+        // Les articles réintégrés après un défaut signalé (défaut confirmé) partent en retour en premier
+        // et ne sont pas requalifiables : seul le refus à réception l'est.
+        BigDecimal retourneSurRefus = retourne.subtract((BigDecimal) rl.get("qte_reintegree")).max(BigDecimal.ZERO);
         BigDecimal disponible = ((BigDecimal) rl.get("qte_refusee")).subtract((BigDecimal) rl.get("qte_requalifiee"))
-                .subtract(retourne);
+                .subtract(retourneSurRefus);
         if (qte.compareTo(disponible) > 0) {
             throw new IllegalStateException("Requalification de " + plain(qte) + " impossible : seules "
                     + plain(disponible.max(BigDecimal.ZERO)) + " unité(s) refusée(s) restent en quarantaine (hors retours).");
@@ -512,7 +516,7 @@ public class ReceptionService {
         List<ReceptionLigneDto> lignes = jdbc.query("""
                 SELECT rl.id, rl.id_bc_ligne, rl.id_article, a.sku, a.libelle, um.libelle AS unite, bcl.qte_commandee,
                        bcl.qte_acceptee_cumulee, rl.qte_bl, rl.qte_recue, rl.qte_acceptee, rl.qte_refusee,
-                       rl.qte_requalifiee,
+                       rl.qte_requalifiee, rl.qte_reintegree,
                        COALESCE((SELECT SUM(brl.quantite) FROM bon_retour_ligne brl
                                  WHERE brl.id_reception_ligne = rl.id), 0) AS qte_retournee,
                        rl.numero_lot, rl.date_expiration, rl.motif_refus
@@ -527,7 +531,7 @@ public class ReceptionService {
                 rs.getBigDecimal("qte_acceptee"), rs.getBigDecimal("qte_refusee"), rs.getBigDecimal("qte_requalifiee"),
                 rs.getBigDecimal("qte_retournee"), rs.getString("numero_lot"),
                 rs.getDate("date_expiration") == null ? null : rs.getDate("date_expiration").toLocalDate(),
-                rs.getString("motif_refus")), id);
+                rs.getString("motif_refus"), rs.getBigDecimal("qte_reintegree")), id);
         return new ReceptionFicheDto(e.get(0), motif, lignes, null);
     }
 
@@ -590,7 +594,8 @@ public class ReceptionService {
     }
 
     private static BigDecimal enQuarantaine(ReceptionLigneDto l) {
-        return l.qteRefusee().subtract(l.qteRequalifiee()).subtract(l.qteRetournee()).max(BigDecimal.ZERO);
+        BigDecimal reintegree = l.qteReintegree() == null ? BigDecimal.ZERO : l.qteReintegree();
+        return l.qteRefusee().add(reintegree).subtract(l.qteRequalifiee()).subtract(l.qteRetournee()).max(BigDecimal.ZERO);
     }
 
     // ------------------------------------------------------------------ Règles

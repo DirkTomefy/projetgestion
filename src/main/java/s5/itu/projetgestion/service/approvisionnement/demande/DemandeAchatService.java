@@ -1665,6 +1665,49 @@ public class DemandeAchatService implements DemandeAchatPort {
         return cible;
     }
 
+    /** Charge la DA et vérifie que l'utilisateur peut la consulter (mêmes règles que la fiche). */
+    @Transactional(readOnly = true)
+    public DemandeAchat chargerPourLecture(Integer idDa, SessionUser su) {
+        exigerSession(su);
+        DemandeAchat da = chargerDa(idDa);
+        verifierDroitLecture(da, su);
+        return da;
+    }
+
+    /**
+     * Défaut signalé puis article réintégré : la quantité rapportée n'est plus « servie », le besoin est rouvert.
+     * Une ligne SERVIE_STOCK repasse A_TRAITER (re-servir sur stock ou racheter) ; la DA perd sa confirmation
+     * de réception interne, que le demandeur redonnera une fois re-servi.
+     */
+    public void reouvrirBesoinApresDefaut(Integer idLigne, BigDecimal qteBase, Integer idUser, String refSignalement) {
+        DemandeAchatLigne ligne = ligneRepo.findByIdPourMiseAJour(idLigne)
+                .orElseThrow(() -> new IllegalArgumentException("Ligne de DA introuvable : " + idLigne));
+        BigDecimal servie = ligne.getQteServieStock() == null ? ZERO_4 : ligne.getQteServieStock();
+        if (qteBase.compareTo(servie) > 0) {
+            throw new IllegalStateException("La quantité réintégrée dépasse la quantité servie sur la ligne.");
+        }
+        String etatLigneAvant = ligne.getEtat();
+        ligne.setQteServieStock(servie.subtract(qteBase).setScale(4, RoundingMode.HALF_UP));
+        if (DemandeAchatLigne.ETAT_SERVIE_STOCK.equals(etatLigneAvant)) {
+            ligne.setEtat(DemandeAchatLigne.ETAT_A_TRAITER);
+            ligne.setQteAAcheter(ZERO_4);
+        }
+        ligneRepo.save(ligne);
+
+        DemandeAchat da = chargerDa(ligne.getIdDa());
+        String etatDaAvant = da.getEtat();
+        da.setDateReceptionInterne(null);
+        daRepo.save(da);
+        String etatDaApres = recalculerEtatDa(da);
+        historiser(da.getId(), ligne.getId(), etatLigneAvant, ligne.getEtat(), "DEFAUT_REINTEGRE", idUser, null,
+                "Défaut " + refSignalement + " : " + qteBase.stripTrailingZeros().toPlainString()
+                        + " réintégré(s) en quarantaine, besoin rouvert.");
+        if (!Objects.equals(etatDaAvant, etatDaApres)) {
+            historiser(da.getId(), null, etatDaAvant, etatDaApres, "DEFAUT_REINTEGRE", idUser, null,
+                    "Besoin rouvert après le défaut " + refSignalement + ".");
+        }
+    }
+
     private void verifierDroitLecture(DemandeAchat da, SessionUser su) {
         if (su.getId().equals(da.getIdDemandeur())) return;
         if (Acces.aRole(su, Acces.ADMIN, Acces.DG, Acces.FINANCE,

@@ -33,7 +33,7 @@ import s5.itu.projetgestion.service.approvisionnement.port.StockService;
  * Bloc A3 — P4 : bons de retour fournisseur (RG-RET-03..04) et contrat C7 côté P4.
  * <ul>
  *   <li>un bon de retour (RET) porte sur une réception validée ; chaque ligne retourne au plus
- *       qte_refusee − qte_requalifiee − déjà retourné (dans l'unité d'achat du BC) ;</li>
+ *       qte_refusee + qte_reintegree − qte_requalifiee − déjà retourné (dans l'unité d'achat du BC) ;</li>
  *   <li>validation idempotente (@Version + stock_impacte false → true) : sortie RETOUR_FOURNISSEUR depuis la
  *       QUARANTAINE du dépôt de réception, à coût nul, <b>sans modifier le reliquat du BC</b> ;</li>
  *   <li>suite = AVOIR : l'avoir QUANTITE est créé via C7 ({@link AvoirPort#creerDepuisRetour}) et le bon passe AVOIR_RECU ;
@@ -355,12 +355,12 @@ public class BonRetourService implements BonRetourSyncPort {
                     WHERE bl.id_reception_ligne = ? AND (?::integer IS NULL OR b.id <> ?)
                       AND (NOT ? OR b.stock_impacte)""",
                     BigDecimal.class, l.idReceptionLigne(), idBonExclu, idBonExclu, validesSeulement);
-            BigDecimal retournable = ((BigDecimal) rl.get("qte_refusee"))
+            BigDecimal retournable = ((BigDecimal) rl.get("qte_refusee")).add((BigDecimal) rl.get("qte_reintegree"))
                     .subtract((BigDecimal) rl.get("qte_requalifiee")).subtract(dejaRetourne);
             if (l.quantite().compareTo(retournable) > 0) {
                 throw new IllegalStateException("Retour de " + l.quantite().stripTrailingZeros().toPlainString() + " "
                         + rl.get("sku") + " impossible : seules " + retournable.max(BigDecimal.ZERO).stripTrailingZeros()
-                        .toPlainString() + " unité(s) refusée(s) restent en quarantaine pour cette ligne.");
+                        .toPlainString() + " unité(s) restent en quarantaine pour cette ligne.");
             }
         }
     }
@@ -368,7 +368,7 @@ public class BonRetourService implements BonRetourSyncPort {
     private Map<Integer, Map<String, Object>> lignesReception(Integer idReception, boolean verrou) {
         Map<Integer, Map<String, Object>> res = new LinkedHashMap<>();
         for (Map<String, Object> m : jdbc.queryForList("""
-                SELECT rl.id, rl.id_article, rl.id_unite, rl.qte_refusee, rl.qte_requalifiee, rl.numero_lot, a.sku
+                SELECT rl.id, rl.id_article, rl.id_unite, rl.qte_refusee, rl.qte_requalifiee, rl.qte_reintegree, rl.numero_lot, a.sku
                 FROM reception_ligne rl JOIN article a ON a.id = rl.id_article
                 WHERE rl.id_reception = ? ORDER BY rl.id""" + (verrou ? " FOR UPDATE OF rl" : ""), idReception)) {
             res.put((Integer) m.get("id"), m);

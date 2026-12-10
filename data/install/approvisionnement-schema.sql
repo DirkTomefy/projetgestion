@@ -590,6 +590,7 @@ CREATE TABLE reception_ligne (
     qte_acceptee numeric(18,4) NOT NULL,
     qte_refusee numeric(18,4) NOT NULL,
     qte_requalifiee numeric(18,4) DEFAULT 0 NOT NULL,
+    qte_reintegree numeric(18,4) DEFAULT 0 NOT NULL, -- défauts signalés par le demandeur, réintégrés en quarantaine
     numero_lot VARCHAR(80),
     date_expiration date,
     numeros_serie text,
@@ -598,7 +599,8 @@ CREATE TABLE reception_ligne (
         qte_bl >= 0 AND qte_recue >= 0 AND qte_acceptee >= 0 AND qte_refusee >= 0
         AND qte_requalifiee >= 0 AND qte_requalifiee <= qte_refusee
         AND qte_recue = qte_acceptee + qte_refusee
-    )
+    ),
+    CONSTRAINT ck_recl_qte_reintegree CHECK (qte_reintegree >= 0)
 );
 
 CREATE TABLE reclamation_fournisseur (
@@ -850,20 +852,44 @@ CREATE TABLE mouvement_stock (
     date_mouvement TIMESTAMP DEFAULT now() NOT NULL,
     CONSTRAINT ck_mvt_type CHECK (type IN (
         'ENTREE_INITIALE', 'RECEPTION', 'SORTIE_INTERNE', 'TRANSFERT',
-        'RETOUR_FOURNISSEUR', 'REBUT', 'AJUSTEMENT_INVENTAIRE'
+        'RETOUR_FOURNISSEUR', 'REBUT', 'AJUSTEMENT_INVENTAIRE', 'RETOUR_INTERNE'
     )),
     CONSTRAINT ck_mvt_qte CHECK (quantite > 0),
     CONSTRAINT ck_mvt_sens CHECK (
-        (type IN ('RECEPTION', 'ENTREE_INITIALE') AND source IS NULL AND destination IS NOT NULL)
+        (type IN ('RECEPTION', 'ENTREE_INITIALE', 'RETOUR_INTERNE') AND source IS NULL AND destination IS NOT NULL)
         OR (type IN ('SORTIE_INTERNE', 'RETOUR_FOURNISSEUR', 'REBUT') AND source IS NOT NULL AND destination IS NULL)
         OR (type = 'TRANSFERT' AND source IS NOT NULL AND destination IS NOT NULL AND source <> destination)
         OR (type = 'AJUSTEMENT_INVENTAIRE' AND (source IS NOT NULL) <> (destination IS NOT NULL))
     ),
     CONSTRAINT ck_mvt_origine CHECK (type_origine IN (
         'STOCK_INITIAL', 'DEMANDE_ACHAT', 'RECEPTION', 'BON_RETOUR',
-        'TRANSFERT', 'REQUALIFICATION', 'REBUT', 'INVENTAIRE'
+        'TRANSFERT', 'REQUALIFICATION', 'REBUT', 'INVENTAIRE', 'SIGNALEMENT_DEFAUT'
     ))
 );
+
+-- Défaut découvert par le demandeur après avoir été servi : signalement, puis réintégration en quarantaine
+CREATE TABLE signalement_defaut (
+    id SERIAL PRIMARY KEY,
+    reference VARCHAR(50) NOT NULL UNIQUE,
+    id_da_ligne integer NOT NULL REFERENCES demande_achat_ligne(id),
+    quantite numeric(18,4) NOT NULL,              -- unité de base de l'article
+    description text NOT NULL,
+    id_document_preuve integer REFERENCES document(id),
+    statut VARCHAR(20) DEFAULT 'SIGNALE' NOT NULL,
+    id_user integer NOT NULL REFERENCES "user"(id),
+    date_signalement TIMESTAMP DEFAULT now() NOT NULL,
+    id_user_traitement integer REFERENCES "user"(id),
+    date_traitement TIMESTAMP,
+    commentaire_traitement text,
+    id_reception_ligne integer REFERENCES reception_ligne(id),
+    id_mouvement integer REFERENCES mouvement_stock(id),
+    CONSTRAINT ck_sd_qte CHECK (quantite > 0),
+    CONSTRAINT ck_sd_statut CHECK (statut IN ('SIGNALE', 'REINTEGRE', 'CLASSE')),
+    CONSTRAINT ck_sd_traitement CHECK (statut = 'SIGNALE' OR (id_user_traitement IS NOT NULL AND date_traitement IS NOT NULL))
+);
+CREATE INDEX idx_sd_ligne ON signalement_defaut (id_da_ligne);
+CREATE INDEX idx_sd_statut ON signalement_defaut (statut);
+
 
 CREATE TABLE couche_stock_fifo (
     id SERIAL PRIMARY KEY,

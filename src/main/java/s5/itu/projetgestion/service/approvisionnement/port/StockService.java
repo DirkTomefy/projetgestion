@@ -24,13 +24,13 @@ public interface StockService {
     ) {}
 
     record EntreeStockCmd(
-            String type,          // ENTREE_INITIALE ou RECEPTION
+            String type,          // ENTREE_INITIALE, RECEPTION ou RETOUR_INTERNE (défaut signalé, vers QUARANTAINE)
             Integer idArticle,
             Integer idEmplacementDestination,
             Integer idLot,
             BigDecimal quantiteBase,
             BigDecimal coutUnitaireBase,
-            String typeOrigine,   // STOCK_INITIAL ou RECEPTION
+            String typeOrigine,   // STOCK_INITIAL, RECEPTION ou SIGNALEMENT_DEFAUT
             Integer idOrigine,
             String motif,
             Integer idUser
