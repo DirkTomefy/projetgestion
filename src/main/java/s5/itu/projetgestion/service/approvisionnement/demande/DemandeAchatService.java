@@ -65,17 +65,13 @@ public class DemandeAchatService implements DemandeAchatPort {
 
     private static final BigDecimal ZERO_4 = BigDecimal.ZERO.setScale(4, RoundingMode.HALF_UP);
 
+    // ensemble des états de la DA : NE PAS toucher
     private static final Set<String> ETATS_DA_SERVICE_STOCK = Set.of(
-            DemandeAchat.ETAT_A_TRAITER_ACHAT,
-            DemandeAchat.ETAT_EN_COURS_ACHAT,
-            DemandeAchat.ETAT_COMMANDEE
-    );
+            DemandeAchat.ETAT_A_TRAITER_ACHAT, DemandeAchat.ETAT_EN_COURS_ACHAT, DemandeAchat.ETAT_COMMANDEE);
 
+    // ensemble des états de la LIGNE : celui à modifier
     private static final Set<String> ETATS_LIGNE_SERVICE_STOCK = Set.of(
-            DemandeAchatLigne.ETAT_A_TRAITER,
-            DemandeAchatLigne.ETAT_A_ACHETER,
-            DemandeAchatLigne.ETAT_COMMANDEE
-    );
+            DemandeAchatLigne.ETAT_A_TRAITER, DemandeAchatLigne.ETAT_A_ACHETER);
 
     public record EmplacementStockDispoDto(
             Integer idEmplacement,
@@ -145,6 +141,32 @@ public class DemandeAchatService implements DemandeAchatPort {
     private final DelegationRepository delegationRepo;
     private final JdbcTemplate jdbc;
     private final HistoEtatService histoEtatService;
+
+        private static final Set<String> ETATS_DA_LIGNES_FIGEES = Set.of(
+            DemandeAchat.ETAT_BROUILLON,
+            DemandeAchat.ETAT_ANNULEE,
+            DemandeAchat.ETAT_REFUSEE,
+            DemandeAchat.ETAT_CLOTUREE
+    );
+
+    private static final Map<String, String> LIBELLES_ETAT = Map.ofEntries(
+            Map.entry("BROUILLON", "Brouillon"),
+            Map.entry("EN_VALIDATION_N1", "En validation N+1"),
+            Map.entry("A_TRAITER_ACHAT", "À traiter (Achat)"),
+            Map.entry("EN_COURS_ACHAT", "En cours d'achat"),
+            Map.entry("SERVIE_STOCK", "Servie sur stock"),
+            Map.entry("COMMANDEE", "Commandée"),
+            Map.entry("CLOTUREE", "Clôturée"),
+            Map.entry("REFUSEE", "Refusée"),
+            Map.entry("ANNULEE", "Annulée"),
+            Map.entry("A_TRAITER", "À traiter"),
+            Map.entry("A_ACHETER", "À acheter"),
+            Map.entry("EN_CONSULTATION", "En consultation"));
+
+    private static String lib(String etat) {
+        return LIBELLES_ETAT.getOrDefault(etat, etat);
+    }
+
 
     public DemandeAchatService(
             DemandeAchatRepository daRepo,
@@ -762,14 +784,15 @@ public class DemandeAchatService implements DemandeAchatPort {
         verifierDroitAnnulation(da, su);
 
         if (ETATS_DA_NON_ANNULABLES.contains(da.getEtat())) {
-            throw new IllegalStateException("Impossible d'annuler une demande d'achat à l'état " + da.getEtat() + ".");
+            throw new IllegalStateException("La demande " + da.getReference() + " est « " + lib(da.getEtat())
+                    + " » : elle ne peut plus être annulée.");
         }
         List<DemandeAchatLigne> lignes = ligneRepo.findByIdDaOrderByIdAsc(da.getId());
-        boolean dejaEngagee = lignes.stream().anyMatch(DemandeAchatService::ligneEngagee);
-        if (dejaEngagee) {
-            throw new IllegalStateException(
-                    "Annulation impossible : au moins une ligne est déjà commandée ou servie (même partiellement) sur stock. "
-                            + "Annulez plutôt les lignes ou reliquats restants.");
+        long nbEngagees = lignes.stream().filter(DemandeAchatService::ligneEngagee).count();
+        if (nbEngagees > 0) {
+            throw new IllegalStateException("Annulation impossible : " + nbEngagees
+                    + " ligne(s) déjà engagée(s) (en consultation, commandée ou servie sur stock). "
+                    + "Annulez les lignes restantes ou abandonnez leur reliquat une par une.");
         }
 
         String motifPropre = motif.trim();
@@ -797,48 +820,53 @@ public class DemandeAchatService implements DemandeAchatPort {
         return construireFiche(da, su);
     }
 
-    public DemandeAchatFicheDto annulerLigne(Integer idDa, Integer idLigne, String motif, SessionUser su) {
+        public DemandeAchatFicheDto annulerLigne(Integer idDa, Integer idLigne, String motif, SessionUser su) {
         exigerSession(su);
         if (motif == null || motif.isBlank()) {
-            throw new IllegalArgumentException("Le motif d'annulation est obligatoire.");
+            throw new IllegalArgumentException("Le motif est obligatoire pour annuler une ligne ou abandonner son reliquat.");
         }
         DemandeAchat da = chargerDa(idDa);
-        verifierDroitAnnulation(da, su);
+        verifierDroitAnnulationLigne(da, su);
 
-        if (DemandeAchat.ETAT_ANNULEE.equals(da.getEtat())
-                || DemandeAchat.ETAT_REFUSEE.equals(da.getEtat())
-                || DemandeAchat.ETAT_CLOTUREE.equals(da.getEtat())) {
-            throw new IllegalStateException("Impossible d'annuler une ligne sur une DA à l'état " + da.getEtat() + ".");
+        if (DemandeAchat.ETAT_BROUILLON.equals(da.getEtat())) {
+            throw new IllegalStateException("La demande est encore en brouillon : retirez la ligne en modifiant le brouillon.");
+        }
+        if (ETATS_DA_LIGNES_FIGEES.contains(da.getEtat())) {
+            throw new IllegalStateException("La demande " + da.getReference() + " est « " + lib(da.getEtat())
+                    + " » : ses lignes ne peuvent plus être annulées.");
         }
 
-        DemandeAchatLigne ligne = ligneRepo.findById(idLigne)
-                .orElseThrow(() -> new IllegalArgumentException("Ligne de DA introuvable : " + idLigne));
+        // Verrou pessimiste : même ligne que servirLigneSurStock, pas d'écrasement concurrent
+        DemandeAchatLigne ligne = ligneRepo.findByIdPourMiseAJour(idLigne)
+                .orElseThrow(() -> new IllegalArgumentException("Ligne de demande d'achat introuvable : #" + idLigne));
         if (!da.getId().equals(ligne.getIdDa())) {
-            throw new IllegalArgumentException("La ligne #" + idLigne + " n'appartient pas à la DA #" + idDa + ".");
+            throw new IllegalArgumentException("La ligne #" + idLigne + " n'appartient pas à la demande " + da.getReference() + ".");
         }
-        if (DemandeAchatLigne.ETAT_COMMANDEE.equals(ligne.getEtat())
-                || DemandeAchatLigne.ETAT_SERVIE_STOCK.equals(ligne.getEtat())
-                || DemandeAchatLigne.ETAT_ANNULEE.equals(ligne.getEtat())) {
-            throw new IllegalStateException(
-                    "Impossible d'annuler une ligne à l'état " + ligne.getEtat() + ".");
-        }
-        if (DemandeAchatLigne.ETAT_EN_CONSULTATION.equals(ligne.getEtat())) {
-            throw new IllegalStateException(
-                    "Impossible d'annuler ou d'abandonner le reliquat d'une ligne engagée dans une consultation en cours.");
+        switch (ligne.getEtat()) {
+            case DemandeAchatLigne.ETAT_EN_CONSULTATION -> throw new IllegalStateException(
+                    "Cette ligne est en consultation fournisseurs : elle ne peut pas être annulée tant que la consultation est en cours.");
+            case DemandeAchatLigne.ETAT_COMMANDEE -> throw new IllegalStateException(
+                    "Cette ligne est déjà commandée : l'annulation doit passer par le bon de commande.");
+            case DemandeAchatLigne.ETAT_SERVIE_STOCK -> throw new IllegalStateException(
+                    "Cette ligne est entièrement servie sur stock : il n'y a plus de reliquat à abandonner.");
+            case DemandeAchatLigne.ETAT_ANNULEE -> throw new IllegalStateException("Cette ligne est déjà annulée.");
+            default -> { /* A_TRAITER ou A_ACHETER : annulable */ }
         }
 
         String motifPropre = motif.trim();
         String etatLigneAvant = ligne.getEtat();
         BigDecimal dejaServi = ligne.getQteServieStock() == null ? ZERO_4 : ligne.getQteServieStock();
-        if (dejaServi.compareTo(BigDecimal.ZERO) > 0) {
-            // Une partie a déjà été remise au demandeur : on abandonne seulement le reliquat,
-            // la ligne reste SERVIE_STOCK pour garder la trace de la sortie et permettre la confirmation interne.
+        boolean abandon = dejaServi.compareTo(BigDecimal.ZERO) > 0;
+        String servi = dejaServi.stripTrailingZeros().toPlainString();
+
+        if (abandon) {
+            // RG-DA-10 : seules les unités non servies sont abandonnées, la sortie de stock reste acquise
             ligne.setEtat(DemandeAchatLigne.ETAT_SERVIE_STOCK);
             ligne.setQteAAcheter(ZERO_4);
             ligneRepo.save(ligne);
             historiser(da.getId(), ligne.getId(), etatLigneAvant, DemandeAchatLigne.ETAT_SERVIE_STOCK,
                     "ABANDON_RELIQUAT", su.getId(), null,
-                    "Reliquat abandonné (déjà servi : " + dejaServi.stripTrailingZeros().toPlainString() + ") — " + motifPropre);
+                    "Reliquat abandonné (déjà servi : " + servi + ") — " + motifPropre);
         } else {
             ligne.setEtat(DemandeAchatLigne.ETAT_ANNULEE);
             ligne.setQteAAcheter(ZERO_4);
@@ -848,26 +876,79 @@ public class DemandeAchatService implements DemandeAchatPort {
         }
 
         String etatDaAvant = da.getEtat();
-        String etatDaApres = recalculerEtatDa(da);
+        String etatDaApres;
+        if (DemandeAchat.ETAT_EN_VALIDATION_N1.equals(etatDaAvant)) {
+            // recalculerEtatDa ignore EN_VALIDATION_N1 : sans ligne active, la DA est annulée (le N+1 n'a plus rien à valider)
+            boolean resteActive = ligneRepo.findByIdDaOrderByIdAsc(da.getId()).stream()
+                    .anyMatch(l -> !DemandeAchatLigne.ETAT_ANNULEE.equals(l.getEtat()));
+            etatDaApres = resteActive ? etatDaAvant : DemandeAchat.ETAT_ANNULEE;
+            if (!resteActive) da.setEtat(DemandeAchat.ETAT_ANNULEE);
+        } else {
+            etatDaApres = recalculerEtatDa(da);
+        }
+
         if (!etatDaAvant.equals(etatDaApres)) {
             if (DemandeAchat.ETAT_ANNULEE.equals(etatDaApres)) {
                 da.setMotifRefusAnnulation(motifPropre);
-                da = daRepo.save(da);
             }
-            historiser(da.getId(), null, etatDaAvant, etatDaApres,
-                    "RECALCUL_ETAT", su.getId(), null,
-                    dejaServi.compareTo(BigDecimal.ZERO) > 0
-                            ? "Recalcul suite à l'abandon du reliquat de la ligne #" + ligne.getId()
-                            : "Recalcul suite à l'annulation de la ligne #" + ligne.getId());
-            if (DemandeAchat.ETAT_SERVIE_STOCK.equals(etatDaApres)) {
-                notificationService.notifierModule(da.getIdDemandeur(), MODULE_APPRO, "DA_SERVIE_STOCK",
-                        "Votre demande d'achat " + da.getReference() + " a été servie sur stock. Merci de confirmer sa réception.",
-                        "/appro/demandes/" + da.getId());
-            }
+            da = daRepo.save(da);
+            historiser(da.getId(), null, etatDaAvant, etatDaApres, "RECALCUL_ETAT", su.getId(), null,
+                    (abandon ? "Abandon du reliquat" : "Annulation") + " de la ligne #" + ligne.getId()
+                            + " : la demande passe « " + lib(etatDaApres) + " »");
         }
+
+        notifierAnnulationLigne(da, ligne, abandon, servi, motifPropre, etatDaAvant, etatDaApres, su);
         return construireFiche(da, su);
     }
 
+        /** Avant le Service Achat, seul le demandeur (ou l'admin) retire des lignes ; ensuite l'Achat peut aussi le faire. */
+    private boolean aDroitAnnulationLigne(DemandeAchat da, SessionUser su) {
+        if (DemandeAchat.ETAT_BROUILLON.equals(da.getEtat()) || DemandeAchat.ETAT_EN_VALIDATION_N1.equals(da.getEtat())) {
+            return su.getId().equals(da.getIdDemandeur()) || Acces.aRole(su, Acces.ADMIN);
+        }
+        return aDroitAnnulation(da, su);
+    }
+
+    private void verifierDroitAnnulationLigne(DemandeAchat da, SessionUser su) {
+        if (!aDroitAnnulationLigne(da, su)) {
+            throw new AccesRefuseException(DemandeAchat.ETAT_EN_VALIDATION_N1.equals(da.getEtat())
+                    ? "Tant que la demande est en validation N+1, seul le demandeur peut en retirer des lignes."
+                    : "Vous n'êtes pas autorisé à annuler les lignes de cette demande d'achat.");
+        }
+    }
+
+    private void notifierAnnulationLigne(DemandeAchat da, DemandeAchatLigne ligne, boolean abandon, String servi,
+                                         String motif, String etatDaAvant, String etatDaApres, SessionUser su) {
+        String lien = "/appro/demandes/" + da.getId();
+        ReferentielLookupPort.ArticleInfoDto art = lireArticleInfo(ligne.getIdArticle());
+        String article = art != null ? art.libelle() : "Article #" + ligne.getIdArticle();
+        boolean parLeDemandeur = su.getId().equals(da.getIdDemandeur());
+        boolean daAnnulee = !etatDaAvant.equals(etatDaApres) && DemandeAchat.ETAT_ANNULEE.equals(etatDaApres);
+
+        if (!parLeDemandeur) {
+            if (daAnnulee) {
+                notificationService.notifierModule(da.getIdDemandeur(), MODULE_APPRO, "DA_ANNULEE",
+                        "Votre demande d'achat " + da.getReference() + " a été annulée (plus aucune ligne active) : " + motif, lien);
+            } else {
+                notificationService.notifierModule(da.getIdDemandeur(), MODULE_APPRO, "DA_LIGNE_ANNULEE",
+                        abandon
+                                ? "Le reliquat de « " + article + " » (" + da.getReference() + ") a été abandonné ; "
+                                        + servi + " unité(s) déjà remise(s) restent acquises. Motif : " + motif
+                                : "La ligne « " + article + " » de votre demande " + da.getReference() + " a été annulée : " + motif,
+                        lien);
+            }
+        } else if (!DemandeAchat.ETAT_EN_VALIDATION_N1.equals(etatDaAvant)) {
+            // Le demandeur retire une ligne déjà au Service Achat : on prévient l'Achat
+            notifierServiceAchat("DA_LIGNE_ANNULEE",
+                    "Le demandeur a " + (abandon ? "abandonné le reliquat de" : "annulé") + " « " + article
+                            + " » sur " + da.getReference() + " : " + motif, lien);
+        }
+
+        if (!etatDaAvant.equals(etatDaApres) && DemandeAchat.ETAT_SERVIE_STOCK.equals(etatDaApres)) {
+            notificationService.notifierModule(da.getIdDemandeur(), MODULE_APPRO, "DA_SERVIE_STOCK",
+                    "Votre demande d'achat " + da.getReference() + " a été servie sur stock. Merci de confirmer sa réception.", lien);
+        }
+    }
     // =========================================================================
     // Stock temps réel des lignes (C2, RG-DA-05)
     // =========================================================================
@@ -1235,10 +1316,8 @@ public class DemandeAchatService implements DemandeAchatPort {
                 && !ETATS_DA_NON_ANNULABLES.contains(da.getEtat())
                 && aucuneLigneEngagee;
 
-        boolean peutAnnulerLignesDa = droitAnnulationRole
-                && !DemandeAchat.ETAT_ANNULEE.equals(da.getEtat())
-                && !DemandeAchat.ETAT_REFUSEE.equals(da.getEtat())
-                && !DemandeAchat.ETAT_CLOTUREE.equals(da.getEtat());
+                boolean peutAnnulerLignesDa = aDroitAnnulationLigne(da, su)
+                && !ETATS_DA_LIGNES_FIGEES.contains(da.getEtat());
 
         boolean droitServiceStockRole = Acces.aRole(su, Acces.ACHETEUR, Acces.RESPONSABLE_APPRO, Acces.MAGASINIER)
                 && ETATS_DA_SERVICE_STOCK.contains(da.getEtat());
