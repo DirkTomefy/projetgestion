@@ -105,8 +105,6 @@ public class AuditService {
             new String[]{"*", "/api/appro/demandes.*", "Demande d'achat"},
             new String[]{"*", "/api/appro/consultations.*", "Consultation fournisseurs"},
             new String[]{"*", "/api/appro/commandes.*", "Bon de commande"},
-            new String[]{"*", "/api/appro/stocks.*", "Mouvement de stock"},
-            new String[]{"*", "/api/appro/inventaires.*", "Inventaire"}
             new String[]{"*", "/api/appro/receptions.*", "Réception fournisseur"},
             new String[]{"*", "/api/appro/reclamations.*", "Réclamation fournisseur"},
             new String[]{"*", "/api/appro/retours.*", "Bon de retour"},
