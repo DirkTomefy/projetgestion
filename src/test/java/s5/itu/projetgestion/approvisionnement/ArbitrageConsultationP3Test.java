@@ -362,6 +362,78 @@ class ArbitrageConsultationP3Test {
         assertFalse(arbitrage.workflow(idCf, finance).actions().peutEmettreAvis(), "Un seul avis par cycle");
     }
 
+    // ------------------------------------------------------------------ Aperçu du budget avant l'avis
+
+    @Test
+    void apercuBudgetVisibleAvantLAvisFinance() {
+        int exercice = LocalDate.now().plusDays(10).getYear();
+        budget(exercice, "APPROVISIONNEMENT", "1000000");
+        int idCf = consultationGlobale(acheteur, new BigDecimal("1000"), new BigDecimal("1100"), new BigDecimal("1200"));
+        consultationService.comparer(idCf, null, acheteur.getId());
+        arbitrage.transmettreFinance(idCf, null, acheteur.getId());
+
+        var b = arbitrage.workflow(idCf, finance).budget();
+        assertNotNull(b, "Aperçu présent avant tout avis");
+        assertEquals(UNITE_DEV, b.idUniteImputation());
+        assertEquals(exercice, b.exercice());
+        assertEquals("APPROVISIONNEMENT", b.natureBudget());
+        assertEquals(0, new BigDecimal("1000000").compareTo(b.budgetValide()));
+        assertEquals(0, new BigDecimal("10000").compareTo(b.montantAchatHt()));   // 10 × 1 000
+        assertEquals(0, new BigDecimal("990000").compareTo(b.disponibleApres()));
+        assertTrue(b.alertes().isEmpty(), () -> "Aucune ambiguïté attendue : " + b.alertes());
+    }
+
+    @Test
+    void immobilisationBasculeSurInvestissementSiBudgetValideAvantLAvis() {
+        int exercice = LocalDate.now().plusDays(10).getYear();
+        budget(exercice, "APPROVISIONNEMENT", "1000000");
+        jdbc.update("UPDATE article SET categorie = 'IMMOBILISATION' WHERE id = ?", idArticle);
+        int idCf = consultationGlobale(acheteur, new BigDecimal("1000"), new BigDecimal("1100"), new BigDecimal("1200"));
+
+        var b = arbitrage.workflow(idCf, finance).budget();
+        assertEquals("APPROVISIONNEMENT", b.natureBudget(), "Repli RG-ENG-02 : pas de budget INVESTISSEMENT validé");
+        assertEquals(1, b.nbLignesImmobilisation());
+        assertTrue(b.alertes().stream().anyMatch(a -> a.contains("immobilisations") && a.contains("APPROVISIONNEMENT")));
+
+        // Un budget INVESTISSEMENT validé après la création : pris en compte tant que l'avis n'est pas émis
+        budget(exercice, "INVESTISSEMENT", "3000000");
+        var apres = arbitrage.workflow(idCf, finance).budget();
+        assertEquals("INVESTISSEMENT", apres.natureBudget());
+        assertEquals(0, new BigDecimal("3000000").compareTo(apres.budgetValide()));
+        assertTrue(apres.alertes().stream().anyMatch(a -> a.contains("APPROVISIONNEMENT → INVESTISSEMENT")));
+
+        // À l'avis, l'imputation est enregistrée et l'avis porte sur le budget INVESTISSEMENT
+        preparerJusquAAvis(idCf, "FAVORABLE");
+        assertEquals("INVESTISSEMENT", jdbc.queryForObject("SELECT nature_budget FROM consultation WHERE id = ?", String.class, idCf));
+        assertEquals(0, new BigDecimal("3000000").compareTo(
+                jdbc.queryForObject("SELECT budget FROM avis_finance WHERE id_consultation = ?", BigDecimal.class, idCf)));
+
+        // Après l'avis, la nature est figée : la suppression du budget INVESTISSEMENT ne la change plus
+        jdbc.update("DELETE FROM budget_unite WHERE id_unite_orga = ? AND exercice = ? AND nature = 'INVESTISSEMENT'", UNITE_DEV, exercice);
+        assertEquals("INVESTISSEMENT", arbitrage.workflow(idCf, finance).budget().natureBudget());
+    }
+
+    @Test
+    void immobilisationAvecBudgetInvestissementEstImputeeSurInvestissement() {
+        int exercice = LocalDate.now().plusDays(10).getYear();
+        budget(exercice, "APPROVISIONNEMENT", "1000000");
+        budget(exercice, "INVESTISSEMENT", "3000000");
+        jdbc.update("UPDATE article SET categorie = 'IMMOBILISATION' WHERE id = ?", idArticle);
+        int idCf = consultationGlobale(acheteur, new BigDecimal("1000"));
+
+        var b = arbitrage.workflow(idCf, finance).budget();
+        assertEquals("INVESTISSEMENT", b.natureBudget());
+        assertEquals("INVESTISSEMENT", b.natureRetenue());
+        assertEquals(0, new BigDecimal("3000000").compareTo(b.budgetValide()));
+        assertTrue(b.alertes().isEmpty(), () -> "Aucune ambiguïté attendue : " + b.alertes());
+    }
+
+    private void budget(int exercice, String nature, String montant) {
+        jdbc.update("DELETE FROM budget_unite WHERE id_unite_orga = ? AND exercice = ? AND nature = ?", UNITE_DEV, exercice, nature);
+        jdbc.update("INSERT INTO budget_unite (id_unite_orga, exercice, nature, montant, statut) VALUES (?, ?, ?, ?, 'VALIDE')",
+                UNITE_DEV, exercice, nature, new BigDecimal(montant));
+    }
+
     private SessionUser session(String login, String role) {
         SessionUser su = SessionUser.from(userRepo.findByLogin(login).orElseThrow());
         su.setRoles(List.of(role));
