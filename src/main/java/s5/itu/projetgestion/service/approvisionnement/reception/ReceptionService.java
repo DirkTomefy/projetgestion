@@ -60,6 +60,13 @@ public class ReceptionService {
     public static final String TYPE_ENTITE = "RECEPTION";
     public static final String TYPE_ENTITE_BC = "BON_COMMANDE";
     public static final String CLE_PLAFOND_SURPLUS = "plafond_surplus_reception_pct";
+    /**
+     * Réception par type d'article : un PRODUIT est livré (BL, lot / série, refus en quarantaine) ; un SERVICE est
+     * constaté (« service fait ») : BL facultatif, pas de stock ni de lot, un refus = prestation non conforme
+     * (elle reste à réaliser), sans quarantaine, requalification ni retour. L'IMMOBILISATION suit le circuit produit.
+     */
+    public static final String TYPE_SERVICE = "SERVICE";
+    public static final String REF_SERVICE_FAIT = "Service fait";
     private static final BigDecimal PLAFOND_SURPLUS_DEFAUT = new BigDecimal("10");
     private static final BigDecimal CENT = new BigDecimal("100");
     /** Un BC n'est livrable qu'une fois envoyé au fournisseur : pas de réception sur un BC seulement VALIDE. */
@@ -120,7 +127,7 @@ public class ReceptionService {
                                     BigDecimal qteBl, BigDecimal qteRecue, BigDecimal qteAcceptee,
                                     BigDecimal qteRefusee, BigDecimal qteRequalifiee, BigDecimal qteRetournee,
                                     String numeroLot, LocalDate dateExpiration, String motifRefus,
-                                    BigDecimal qteReintegree) {}
+                                    BigDecimal qteReintegree, String typeArticle) {}
 
     public record ActionsReceptionDto(boolean peutModifier, boolean peutEnvoyerAuControle, boolean peutValider,
                                       boolean peutAnnuler, boolean peutRequalifier, boolean peutReclamer,
@@ -133,7 +140,8 @@ public class ReceptionService {
 
     public record LignePreparationDto(Integer idBcLigne, Integer idArticle, String sku, String article, String categorie,
                                       String tracabilite, String unite, BigDecimal qteCommandee,
-                                      BigDecimal qteAccepteeCumulee, BigDecimal reliquat, BigDecimal prixUnitaireHt) {}
+                                      BigDecimal qteAccepteeCumulee, BigDecimal reliquat, BigDecimal prixUnitaireHt,
+                                      String typeArticle) {}
 
     public record PreparationDto(Integer idBc, String referenceBc, String etatBc, String fournisseur, Integer idDepot,
                                  String depot, BigDecimal plafondSurplusPct, List<LignePreparationDto> lignes) {}
@@ -144,11 +152,8 @@ public class ReceptionService {
     // ------------------------------------------------------------------ Saisie
 
     public ReceptionFicheDto creer(ReceptionRequest req, SessionUser su) {
-        exigerRole(su, ROLES_SAISIE, "saisir une réception");
+        if (su == null) throw new AccesRefuseException("Vous n'êtes pas habilité à saisir une réception.");
         if (req == null || req.idBc() == null) throw new IllegalArgumentException("Le bon de commande est obligatoire.");
-        if (req.numBl() == null || req.numBl().isBlank()) {
-            throw new IllegalArgumentException("Le numéro de bon de livraison est obligatoire.");
-        }
         Map<String, Object> bc = lireBc(req.idBc(), false);
         if (!ETATS_BC_RECEVABLES.contains((String) bc.get("etat"))) {
             throw new IllegalStateException("Le bon de commande " + bc.get("reference") + " n'est pas réceptionnable (état "
@@ -161,8 +166,11 @@ public class ReceptionService {
         if (req.lignes() == null || req.lignes().isEmpty()) {
             throw new IllegalArgumentException("La réception doit contenir au moins une ligne.");
         }
+        exigerSaisieOuAttestation(su, req.idBc(), idsLignes(req), "saisir une réception",
+                Boolean.TRUE.equals(req.autoriserSurplus()));
         Integer idDepot = req.idDepot() != null ? req.idDepot() : (Integer) bc.get("id_depot");
         Map<Integer, Map<String, Object>> lignesBc = lignesBc(req.idBc(), false);
+        String numBl = referenceLivraison(req, lignesBc);
         Set<Integer> vues = new HashSet<>();
         for (LigneRequest l : req.lignes()) {
             if (l == null || l.idBcLigne() == null) throw new IllegalArgumentException("Ligne de BC manquante.");
@@ -182,7 +190,7 @@ public class ReceptionService {
         r.setReference(compteur.suivant(PREFIXE));
         r.setIdBc(req.idBc());
         r.setIdDepot(idDepot);
-        r.setNumBl(req.numBl().trim());
+        r.setNumBl(numBl);
         if (req.dateReception() != null) r.setDateReception(req.dateReception());
         r.setAutoriserSurplus(surplus);
         r.setMotifSurplus(surplus ? req.motifSurplus().trim() : null);
@@ -204,6 +212,12 @@ public class ReceptionService {
         if (!Reception.ETAT_BROUILLON.equals(r.getEtat())) {
             throw new IllegalStateException("Seule une réception en brouillon peut être transmise au contrôle qualité.");
         }
+        Boolean queDesServices = jdbc.queryForObject("""
+                SELECT bool_and(a.type_article = 'SERVICE') FROM reception_ligne rl JOIN article a ON a.id = rl.id_article
+                WHERE rl.id_reception = ?""", Boolean.class, id);
+        if (Boolean.TRUE.equals(queDesServices)) {
+            throw new IllegalStateException("Le contrôle qualité porte sur des biens livrés : un service fait se valide directement.");
+        }
         r.setEtat(Reception.ETAT_CONTROLE_QUALITE);
         receptionRepo.saveAndFlush(r);
         histoEtat.tracer(TYPE_ENTITE, id, Reception.ETAT_BROUILLON, Reception.ETAT_CONTROLE_QUALITE, su.getId(), null, null);
@@ -211,8 +225,10 @@ public class ReceptionService {
     }
 
     public ReceptionFicheDto annuler(Integer id, Integer version, String motif, SessionUser su) {
-        exigerRole(su, ROLES_SAISIE, "annuler une réception");
         Reception r = charger(id, version);
+        if (!Acces.aRole(su, ROLES_SAISIE) && !attestant(r, su)) {
+            throw new AccesRefuseException("Vous n'êtes pas habilité à annuler une réception.");
+        }
         if (!ETATS_RECEPTION_OUVERTS.contains(r.getEtat())) {
             throw new IllegalStateException("Une réception validée ou annulée ne peut plus être annulée.");
         }
@@ -230,8 +246,10 @@ public class ReceptionService {
      * avant tout mouvement, si bien qu'une seconde validation concurrente échoue (409) sans toucher au stock.
      */
     public ReceptionFicheDto valider(Integer id, Integer version, SessionUser su) {
-        exigerRole(su, ROLES_VALIDATION, "valider une réception");
         Reception r = charger(id, version);
+        if (!Acces.aRole(su, ROLES_VALIDATION) && !attestant(r, su)) {
+            throw new AccesRefuseException("Vous n'êtes pas habilité à valider une réception.");
+        }
         if (Boolean.TRUE.equals(r.getStockImpacte()) || Reception.ETAT_VALIDEE.equals(r.getEtat())) {
             throw new IllegalStateException("La réception " + r.getReference() + " est déjà validée.");
         }
@@ -328,8 +346,12 @@ public class ReceptionService {
      */
     public ReceptionFicheDto modifier(Integer id, Integer version, ReceptionRequest req, SessionUser su) {
         Reception r = charger(id, version);
+        boolean parDemandeur = false;
         if (Reception.ETAT_BROUILLON.equals(r.getEtat())) {
-            exigerRole(su, ROLES_SAISIE, "modifier une réception");
+            parDemandeur = !Acces.aRole(su, ROLES_SAISIE);
+            if (parDemandeur && !attestant(r, su)) {
+                throw new AccesRefuseException("Vous n'êtes pas habilité à modifier une réception.");
+            }
         } else if (Reception.ETAT_CONTROLE_QUALITE.equals(r.getEtat())) {
             if (!Acces.aRole(su, Acces.CONTROLEUR_QUALITE) || su.getId().equals(r.getIdMagasinier())) {
                 throw new AccesRefuseException("En contrôle qualité, seul un contrôleur qualité (autre que le magasinier) "
@@ -345,6 +367,8 @@ public class ReceptionService {
         if (surplus && (req.motifSurplus() == null || req.motifSurplus().isBlank())) {
             throw new IllegalArgumentException("Le motif est obligatoire pour autoriser un surplus.");
         }
+        if (parDemandeur) exigerSaisieOuAttestation(su, r.getIdBc(), idsLignes(req), "modifier une réception",
+                Boolean.TRUE.equals(req.autoriserSurplus()));
         Map<Integer, Map<String, Object>> lignesBc = lignesBc(r.getIdBc(), false);
         Set<Integer> vues = new HashSet<>();
         for (LigneRequest l : req.lignes()) {
@@ -400,6 +424,10 @@ public class ReceptionService {
         Map<String, Object> rl = rows.get(0);
         if (!Reception.ETAT_VALIDEE.equals(rl.get("etat"))) {
             throw new IllegalStateException("Requalification possible uniquement sur une réception validée.");
+        }
+        if (TYPE_SERVICE.equals(jdbc.queryForObject("SELECT type_article FROM article WHERE id = ?", String.class,
+                rl.get("id_article")))) {
+            throw new IllegalStateException("Un service non conforme n'est pas en quarantaine : il n'y a rien à requalifier.");
         }
         Integer idBc = (Integer) rl.get("id_bc");
         Map<String, Object> bc = lireBc(idBc, true);
@@ -519,7 +547,7 @@ public class ReceptionService {
                        rl.qte_requalifiee, rl.qte_reintegree,
                        COALESCE((SELECT SUM(brl.quantite) FROM bon_retour_ligne brl
                                  WHERE brl.id_reception_ligne = rl.id), 0) AS qte_retournee,
-                       rl.numero_lot, rl.date_expiration, rl.motif_refus
+                       rl.numero_lot, rl.date_expiration, rl.motif_refus, a.type_article
                 FROM reception_ligne rl
                 JOIN bon_commande_ligne bcl ON bcl.id = rl.id_bc_ligne
                 JOIN article a ON a.id = rl.id_article
@@ -531,7 +559,7 @@ public class ReceptionService {
                 rs.getBigDecimal("qte_acceptee"), rs.getBigDecimal("qte_refusee"), rs.getBigDecimal("qte_requalifiee"),
                 rs.getBigDecimal("qte_retournee"), rs.getString("numero_lot"),
                 rs.getDate("date_expiration") == null ? null : rs.getDate("date_expiration").toLocalDate(),
-                rs.getString("motif_refus"), rs.getBigDecimal("qte_reintegree")), id);
+                rs.getString("motif_refus"), rs.getBigDecimal("qte_reintegree"), rs.getString("type_article")), id);
         return new ReceptionFicheDto(e.get(0), motif, lignes, null);
     }
 
@@ -551,16 +579,19 @@ public class ReceptionService {
         boolean enCq = Reception.ETAT_CONTROLE_QUALITE.equals(e.etat());
         boolean validee = Reception.ETAT_VALIDEE.equals(e.etat());
         boolean quarantaine = f.lignes().stream().anyMatch(l -> enQuarantaine(l).signum() > 0);
+        boolean queDesServices = !f.lignes().isEmpty() && f.lignes().stream().allMatch(l -> TYPE_SERVICE.equals(l.typeArticle()));
         boolean bcOuvert = !Set.of("CLOTURE", "ANNULE").contains((String) r.get("etat_bc"));
-        boolean saisie = Acces.aRole(su, ROLES_SAISIE);
+        boolean demandeur = !Acces.aRole(su, ROLES_SAISIE) && moi != null && moi.equals(r.get("id_magasinier"))
+                && lignesServiceDuDemandeur(e.idBc(), moi).containsAll(f.lignes().stream().map(ReceptionLigneDto::idBcLigne).toList());
+        boolean saisie = Acces.aRole(su, ROLES_SAISIE) || demandeur;
         // Pas de retour sans réclamation ouverte sur la réception (le retour en est la suite).
         boolean reclamationOuverte = validee && Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT EXISTS (SELECT 1 FROM reclamation_fournisseur WHERE id_reception = ? AND statut <> 'CLOTUREE')",
                 Boolean.class, id));
         ActionsReceptionDto a = new ActionsReceptionDto(
                 (brouillon && saisie) || (enCq && cqAutre),
-                brouillon && saisie,
-                (brouillon && Acces.aRole(su, ROLES_VALIDATION)) || (enCq && cqAutre),
+                brouillon && saisie && !queDesServices,
+                (brouillon && (Acces.aRole(su, ROLES_VALIDATION) || demandeur)) || (enCq && cqAutre),
                 (brouillon || enCq) && saisie,
                 validee && quarantaine && bcOuvert && Acces.aRole(su, Acces.CONTROLEUR_QUALITE, Acces.RESPONSABLE_APPRO),
                 validee && Acces.aRole(su, Acces.MAGASINIER, Acces.CONTROLEUR_QUALITE, Acces.ACHETEUR, Acces.RESPONSABLE_APPRO),
@@ -579,14 +610,14 @@ public class ReceptionService {
         if (bc.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Bon de commande introuvable : #" + idBc);
         List<LignePreparationDto> lignes = jdbc.query("""
                 SELECT l.id, l.id_article, a.sku, a.libelle, a.categorie, a.tracabilite, um.libelle AS unite,
-                       l.qte_commandee, l.qte_acceptee_cumulee, l.prix_unitaire_ht
+                       l.qte_commandee, l.qte_acceptee_cumulee, l.prix_unitaire_ht, a.type_article
                 FROM bon_commande_ligne l JOIN article a ON a.id = l.id_article JOIN unite_mesure um ON um.id = l.id_unite
                 WHERE l.id_bc = ? ORDER BY l.id""", (rs, i) -> new LignePreparationDto(rs.getInt("id"),
                 rs.getInt("id_article"), rs.getString("sku"), rs.getString("libelle"), rs.getString("categorie"),
                 rs.getString("tracabilite"), rs.getString("unite"), rs.getBigDecimal("qte_commandee"),
                 rs.getBigDecimal("qte_acceptee_cumulee"),
                 rs.getBigDecimal("qte_commandee").subtract(rs.getBigDecimal("qte_acceptee_cumulee")).max(BigDecimal.ZERO),
-                rs.getBigDecimal("prix_unitaire_ht")), idBc);
+                rs.getBigDecimal("prix_unitaire_ht"), rs.getString("type_article")), idBc);
         Map<String, Object> b = bc.get(0);
         return new PreparationDto(idBc, (String) b.get("reference"), (String) b.get("etat"),
                 (String) b.get("raison_sociale"), (Integer) b.get("id_depot"), (String) b.get("depot"),
@@ -594,6 +625,7 @@ public class ReceptionService {
     }
 
     private static BigDecimal enQuarantaine(ReceptionLigneDto l) {
+        if (TYPE_SERVICE.equals(l.typeArticle())) return BigDecimal.ZERO;   // un service refusé n'entre pas en stock
         BigDecimal reintegree = l.qteReintegree() == null ? BigDecimal.ZERO : l.qteReintegree();
         return l.qteRefusee().add(reintegree).subtract(l.qteRequalifiee()).subtract(l.qteRetournee()).max(BigDecimal.ZERO);
     }
@@ -610,11 +642,24 @@ public class ReceptionService {
         rl.setQteRecue(q4(l.qteRecue()));
         rl.setQteAcceptee(q4(l.qteAcceptee()));
         rl.setQteRefusee(q4(l.qteRefusee()));
-        rl.setNumeroLot(vide(l.numeroLot()));
-        rl.setDateExpiration(l.dateExpiration());
-        rl.setNumerosSerie(vide(l.numerosSerie()));
+        boolean service = TYPE_SERVICE.equals(bcl.get("type_article"));
+        rl.setNumeroLot(service ? null : vide(l.numeroLot()));
+        rl.setDateExpiration(service ? null : l.dateExpiration());
+        rl.setNumerosSerie(service ? null : vide(l.numerosSerie()));
         rl.setMotifRefus(vide(l.motifRefus()));
         return rl;
+    }
+
+    /**
+     * N° de BL : obligatoire dès qu'un bien est livré ; pour une réception qui ne porte que sur des services,
+     * référence facultative du PV ou de l'attestation, « Service fait » à défaut.
+     */
+    private static String referenceLivraison(ReceptionRequest req, Map<Integer, Map<String, Object>> lignesBc) {
+        if (req.numBl() != null && !req.numBl().isBlank()) return req.numBl().trim();
+        boolean queDesServices = req.lignes().stream().filter(l -> l != null && lignesBc.containsKey(l.idBcLigne()))
+                .allMatch(l -> TYPE_SERVICE.equals(lignesBc.get(l.idBcLigne()).get("type_article")));
+        if (!queDesServices) throw new IllegalArgumentException("Le numéro de bon de livraison est obligatoire.");
+        return REF_SERVICE_FAIT;
     }
 
     private static void verifierVentilation(LigneRequest l) {
@@ -707,7 +752,8 @@ public class ReceptionService {
     private Map<Integer, Map<String, Object>> lignesBc(Integer idBc, boolean verrou) {
         Map<Integer, Map<String, Object>> res = new LinkedHashMap<>();
         for (Map<String, Object> m : jdbc.queryForList("""
-                SELECT l.id, l.id_article, l.id_unite, l.qte_commandee, l.qte_acceptee_cumulee, l.prix_unitaire_ht, a.sku
+                SELECT l.id, l.id_article, l.id_unite, l.qte_commandee, l.qte_acceptee_cumulee, l.prix_unitaire_ht, a.sku,
+                       a.type_article
                 FROM bon_commande_ligne l JOIN article a ON a.id = l.id_article
                 WHERE l.id_bc = ? ORDER BY l.id""" + (verrou ? " FOR UPDATE OF l" : ""), idBc)) {
             res.put((Integer) m.get("id"), m);
@@ -723,6 +769,107 @@ public class ReceptionService {
                     + " a été modifiée entre-temps (version " + r.getVersion() + ") : rechargez la fiche.");
         }
         return r;
+    }
+
+    // ------------------------------------------------------------------ Service fait attesté par le demandeur
+
+    /** Un service à constater pour le demandeur : BC réceptionnable portant des services de ses DA, avec un reste à réaliser. */
+    public record ServiceAAttesterDto(Integer idBc, String referenceBc, String fournisseur, Integer idDa, String referenceDa,
+                                      int nbServices, Integer idReceptionOuverte, String referenceReceptionOuverte) {}
+
+    /**
+     * Lignes de service du BC issues d'une DA dont l'utilisateur est le demandeur : il a vu la prestation et peut
+     * en attester le service fait (saisie, modification en brouillon, validation, annulation), sans rôle Appro.
+     */
+    public Set<Integer> lignesServiceDuDemandeur(Integer idBc, Integer idUser) {
+        if (idBc == null || idUser == null) return Set.of();
+        return new HashSet<>(jdbc.queryForList("""
+                SELECT bcl.id FROM bon_commande_ligne bcl
+                JOIN article a ON a.id = bcl.id_article
+                JOIN demande_achat_ligne dal ON dal.id = bcl.id_da_ligne
+                JOIN demande_achat da ON da.id = dal.id_da
+                WHERE bcl.id_bc = ? AND a.type_article = 'SERVICE' AND da.id_demandeur = ?""", Integer.class, idBc, idUser));
+    }
+
+    /** Saisie de la réception (BROUILLON) par le demandeur, sur ses seules lignes de service. */
+    private boolean attestant(Reception r, SessionUser su) {
+        if (su == null || !su.getId().equals(r.getIdMagasinier())) return false;
+        List<Integer> lignes = jdbc.queryForList("SELECT id_bc_ligne FROM reception_ligne WHERE id_reception = ?",
+                Integer.class, r.getId());
+        return !lignes.isEmpty() && lignesServiceDuDemandeur(r.getIdBc(), su.getId()).containsAll(lignes);
+    }
+
+    private void exigerSaisieOuAttestation(SessionUser su, Integer idBc, List<Integer> idsLignesBc, String action) {
+        exigerSaisieOuAttestation(su, idBc, idsLignesBc, action, false);
+    }
+
+    private void exigerSaisieOuAttestation(SessionUser su, Integer idBc, List<Integer> idsLignesBc, String action,
+                                           boolean surplus) {
+        if (Acces.aRole(su, ROLES_SAISIE)) return;
+        if (surplus) {
+            throw new AccesRefuseException("Le surplus engage un budget supplémentaire : il est autorisé par le service Appro.");
+        }
+        if (!idsLignesBc.isEmpty() && lignesServiceDuDemandeur(idBc, su.getId()).containsAll(idsLignesBc)) return;
+        throw new AccesRefuseException("Vous n'êtes pas habilité à " + action
+                + " : hors service Appro, seul le demandeur peut attester le service fait de sa demande.");
+    }
+
+    private static List<Integer> idsLignes(ReceptionRequest req) {
+        return req.lignes().stream().filter(java.util.Objects::nonNull).map(LigneRequest::idBcLigne)
+                .filter(java.util.Objects::nonNull).toList();
+    }
+
+    /** Fiche pour un lecteur hors service Appro : seulement si la réception porte sur ses services. */
+    @Transactional(readOnly = true)
+    public ReceptionFicheDto ficheDemandeur(Integer id, SessionUser su) {
+        ReceptionFicheDto f = fiche(id);
+        Set<Integer> siennes = lignesServiceDuDemandeur(f.entete().idBc(), su.getId());
+        if (f.lignes().isEmpty() || !siennes.containsAll(f.lignes().stream().map(ReceptionLigneDto::idBcLigne).toList())) {
+            throw new AccesRefuseException("Cette réception ne porte pas sur un service de vos demandes.");
+        }
+        return fiche(id, su);
+    }
+
+    /** Préparation réduite aux lignes de service du demandeur (reste à réaliser), sinon 403. */
+    @Transactional(readOnly = true)
+    public PreparationDto preparationDemandeur(Integer idBc, SessionUser su) {
+        PreparationDto p = preparation(idBc);
+        Set<Integer> siennes = lignesServiceDuDemandeur(idBc, su.getId());
+        List<LignePreparationDto> lignes = p.lignes().stream().filter(l -> siennes.contains(l.idBcLigne())).toList();
+        if (lignes.isEmpty()) throw new AccesRefuseException("Ce bon de commande ne porte sur aucun service de vos demandes.");
+        return new PreparationDto(p.idBc(), p.referenceBc(), p.etatBc(), p.fournisseur(), p.idDepot(), p.depot(),
+                p.plafondSurplusPct(), lignes);
+    }
+
+    /** Services de mes demandes (ou d'une DA) à constater : BC envoyé / partiellement reçu, reste à réaliser > 0. */
+    @Transactional(readOnly = true)
+    public List<ServiceAAttesterDto> servicesAAttester(Integer idDa, SessionUser su) {
+        List<Object> args = new ArrayList<>(List.of(su.getId()));
+        String filtreDa = "";
+        if (idDa != null) { filtreDa = " AND da.id = ?"; args.add(idDa); }
+        args.add(su.getId());
+        return jdbc.query("""
+                SELECT bc.id AS id_bc, bc.reference AS ref_bc, t.raison_sociale, da.id AS id_da, da.reference AS ref_da,
+                       COUNT(*) AS nb,
+                       (SELECT r.id FROM reception r WHERE r.id_bc = bc.id AND r.etat = 'BROUILLON' AND r.id_magasinier = ?
+                        ORDER BY r.id DESC LIMIT 1) AS id_rec
+                FROM bon_commande_ligne bcl
+                JOIN bon_commande bc ON bc.id = bcl.id_bc
+                JOIN tiers t ON t.id = bc.id_tiers
+                JOIN article a ON a.id = bcl.id_article
+                JOIN demande_achat_ligne dal ON dal.id = bcl.id_da_ligne
+                JOIN demande_achat da ON da.id = dal.id_da
+                WHERE a.type_article = 'SERVICE' AND bc.etat IN ('ENVOYE', 'PARTIELLEMENT_RECU')
+                  AND bcl.qte_acceptee_cumulee < bcl.qte_commandee""" + filtreDa + """
+                  AND da.id_demandeur = ?
+                GROUP BY bc.id, bc.reference, t.raison_sociale, da.id, da.reference
+                ORDER BY bc.id""", (rs, i) -> {
+                    Integer idRec = (Integer) rs.getObject("id_rec");
+                    String refRec = idRec == null ? null
+                            : jdbc.queryForObject("SELECT reference FROM reception WHERE id = ?", String.class, idRec);
+                    return new ServiceAAttesterDto(rs.getInt("id_bc"), rs.getString("ref_bc"), rs.getString("raison_sociale"),
+                            rs.getInt("id_da"), rs.getString("ref_da"), rs.getInt("nb"), idRec, refRec);
+                }, args.toArray());
     }
 
     static void exigerRole(SessionUser su, String[] roles, String action) {
