@@ -11,12 +11,14 @@ import s5.itu.projetgestion.config.Acces;
 import s5.itu.projetgestion.config.AuditContext;
 import s5.itu.projetgestion.dto.auth.SessionUser;
 import s5.itu.projetgestion.service.approvisionnement.port.StockService;
+import s5.itu.projetgestion.service.approvisionnement.stock.MouvementManuelService;
 import s5.itu.projetgestion.service.approvisionnement.stock.StockServiceImpl;
 
 /**
  * Bloc A5 — Moteur de stock (P5) : consultation de l'état, du disponible net et du journal des mouvements.
  * Les mouvements métier (sortie sur DA, réception, retour, inventaire) passent par les services des autres
- * domaines via le contrat C2 ; seule la reprise de stock initial (ENTREE_INITIALE) est exposée ici.
+ * domaines via le contrat C2 ; sont exposés ici la reprise de stock initial (ENTREE_INITIALE) et les mouvements
+ * manuels motivés : transfert et mise au rebut.
  */
 @RestController
 @RequestMapping("/api/appro")
@@ -27,11 +29,15 @@ public class StockController {
             Acces.FINANCE, Acces.DG, Acces.ADMIN
     };
     private static final String[] ROLES_STOCK_INITIAL = {Acces.ADMIN, Acces.RESPONSABLE_APPRO};
+    /** Mouvements physiques manuels : le magasinier qui déplace ou détruit, le Responsable Appro qui supervise. */
+    private static final String[] ROLES_MOUVEMENT_MANUEL = {Acces.MAGASINIER, Acces.RESPONSABLE_APPRO};
 
     private final StockServiceImpl stockService;
+    private final MouvementManuelService mouvementManuel;
 
-    public StockController(StockServiceImpl stockService) {
+    public StockController(StockServiceImpl stockService, MouvementManuelService mouvementManuel) {
         this.stockService = stockService;
+        this.mouvementManuel = mouvementManuel;
     }
 
     public record EntreeInitialeRequest(Integer idArticle, Integer idEmplacement, BigDecimal quantite,
@@ -74,6 +80,24 @@ public class StockController {
                 req.idArticle(), // convention v1.5 : id_origine = id_article pour une reprise
                 req.motif().trim(), su.getId()));
         AuditContext.annoter(request, "MOUVEMENT_STOCK", idMvt, "Reprise de stock initial article #" + req.idArticle());
+        return ResponseEntity.status(HttpStatus.CREATED).body(idMvt);
+    }
+
+    @PostMapping("/stocks/transfert")
+    public ResponseEntity<Integer> transfert(@RequestBody MouvementManuelService.TransfertRequest req,
+                                             HttpSession session, HttpServletRequest request) {
+        SessionUser su = Acces.exiger(session, ROLES_MOUVEMENT_MANUEL);
+        Integer idMvt = mouvementManuel.transferer(req, su.getId());
+        AuditContext.annoter(request, "MOUVEMENT_STOCK", idMvt, "Transfert de stock article #" + req.idArticle());
+        return ResponseEntity.status(HttpStatus.CREATED).body(idMvt);
+    }
+
+    @PostMapping("/stocks/rebut")
+    public ResponseEntity<Integer> rebut(@RequestBody MouvementManuelService.RebutRequest req,
+                                         HttpSession session, HttpServletRequest request) {
+        SessionUser su = Acces.exiger(session, ROLES_MOUVEMENT_MANUEL);
+        Integer idMvt = mouvementManuel.mettreAuRebut(req, su.getId());
+        AuditContext.annoter(request, "MOUVEMENT_STOCK", idMvt, "Mise au rebut article #" + req.idArticle());
         return ResponseEntity.status(HttpStatus.CREATED).body(idMvt);
     }
 

@@ -122,6 +122,12 @@ public class DemandeAchatController {
         return dto;
     }
 
+    /** Stock temps réel (C2) des lignes : physique, réservé, net tous dépôts et net du dépôt cible. */
+    @GetMapping("/{id:\\d+}/stock")
+    public List<DemandeAchatService.StockLigneDto> stockTempsReel(@PathVariable Integer id, HttpSession session) {
+        return service.stockTempsReel(id, Acces.connecte(session));
+    }
+
     @GetMapping("/{id:\\d+}/lignes/{idLigne:\\d+}/emplacements-stock")
     public List<DemandeAchatService.EmplacementStockDispoDto> emplacementsStock(
             @PathVariable Integer id, @PathVariable Integer idLigne, HttpSession session) {

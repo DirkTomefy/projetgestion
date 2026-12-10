@@ -34,4 +34,11 @@ public class AuditController {
         Acces.exiger(session, Acces.ADMIN, Acces.DG);
         return service.rechercher(q, module, du, au, resultat, limite);
     }
+
+    /** Modules disponibles pour le filtre de JournalAudit.vue. */
+    @GetMapping("/api/admin/audit/modules")
+    public List<String> modules(HttpSession session) {
+        Acces.exiger(session, Acces.ADMIN, Acces.DG);
+        return AuditService.MODULES;
+    }
 }

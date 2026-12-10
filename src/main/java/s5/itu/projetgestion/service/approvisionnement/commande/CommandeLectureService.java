@@ -13,7 +13,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Bloc A3 — lecture des bons de commande (P4, sprint 1 : écrans liste et fiche squelette).
- * La génération des BC (contrat C3), les avenants et les réceptions arrivent au sprint 2.
+ * Les transitions (validation, envoi, annulation, clôture) sont dans {@link CommandeWorkflowService}.
  */
 @Service
 @Transactional(readOnly = true)
@@ -38,7 +38,16 @@ public class CommandeLectureService {
     public record BcFicheDto(BcResumeDto entete, String consultation, String acheteur, String valideur,
                              Integer conditionsPaiement, BigDecimal fraisAnnexesHt, BigDecimal montantTva,
                              BigDecimal montantEngageHt, String motifClotureAnnulation, LocalDateTime dateCreation,
-                             List<BcLigneDto> lignes) {}
+                             List<BcLigneDto> lignes, Integer idDocumentPdf, List<BcReceptionDto> receptions,
+                             CommandeWorkflowService.ActionsBcDto actions) {
+
+        public BcFicheDto avecActions(CommandeWorkflowService.ActionsBcDto a) {
+            return new BcFicheDto(entete, consultation, acheteur, valideur, conditionsPaiement, fraisAnnexesHt, montantTva,
+                    montantEngageHt, motifClotureAnnulation, dateCreation, lignes, idDocumentPdf, receptions, a);
+        }
+    }
+
+    public record BcReceptionDto(Integer id, String reference, String numBl, LocalDate dateReception, String etat) {}
 
     public record PageBcDto(List<BcResumeDto> content, int page, int size, long totalElements, int totalPages) {}
 
@@ -86,7 +95,7 @@ public class CommandeLectureService {
                        bc.etat, bc.version_contrat, c.reference AS consultation,
                        COALESCE(ua.nom_complet, ua.login) AS acheteur, COALESCE(uv.nom_complet, uv.login) AS valideur,
                        bc.conditions_paiement, bc.frais_annexes_ht, bc.montant_tva, bc.montant_engage_ht,
-                       bc.motif_cloture_annulation, bc.date_creation
+                       bc.motif_cloture_annulation, bc.date_creation, bc.id_document_pdf
                 FROM bon_commande bc
                 JOIN tiers t ON t.id = bc.id_tiers
                 JOIN depot d ON d.id = bc.id_depot
@@ -98,7 +107,8 @@ public class CommandeLectureService {
                 resume(rs), rs.getString("consultation"), rs.getString("acheteur"), rs.getString("valideur"),
                 rs.getInt("conditions_paiement"), rs.getBigDecimal("frais_annexes_ht"), rs.getBigDecimal("montant_tva"),
                 rs.getBigDecimal("montant_engage_ht"), rs.getString("motif_cloture_annulation"),
-                rs.getTimestamp("date_creation").toLocalDateTime(), List.of()), id);
+                rs.getTimestamp("date_creation").toLocalDateTime(), List.of(), (Integer) rs.getObject("id_document_pdf"),
+                List.of(), null), id);
         if (res.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Bon de commande introuvable : #" + id);
         BcFicheDto f = res.get(0);
         List<BcLigneDto> lignes = jdbc.query("""
@@ -115,8 +125,13 @@ public class CommandeLectureService {
                 rs.getString("unite"), rs.getBigDecimal("qte_commandee"), rs.getBigDecimal("prix_unitaire_ht"),
                 rs.getBigDecimal("taux_tva"), rs.getBigDecimal("montant_ht"), rs.getBigDecimal("qte_acceptee_cumulee"),
                 rs.getBigDecimal("qte_facturee_cumulee"), (Integer) rs.getObject("id_da_ligne"), rs.getString("ref_da")), id);
+        List<BcReceptionDto> receptions = jdbc.query(
+                "SELECT id, reference, num_bl, date_reception, etat FROM reception WHERE id_bc = ? ORDER BY date_reception DESC, id DESC",
+                (rs, i) -> new BcReceptionDto(rs.getInt(1), rs.getString(2), rs.getString(3), rs.getDate(4).toLocalDate(),
+                        rs.getString(5)), id);
         return new BcFicheDto(f.entete(), f.consultation(), f.acheteur(), f.valideur(), f.conditionsPaiement(),
-                f.fraisAnnexesHt(), f.montantTva(), f.montantEngageHt(), f.motifClotureAnnulation(), f.dateCreation(), lignes);
+                f.fraisAnnexesHt(), f.montantTva(), f.montantEngageHt(), f.motifClotureAnnulation(), f.dateCreation(), lignes,
+                f.idDocumentPdf(), receptions, null);
     }
 
     private static BcResumeDto resume(java.sql.ResultSet rs) throws java.sql.SQLException {
