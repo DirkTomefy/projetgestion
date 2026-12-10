@@ -273,11 +273,11 @@ public class ConsultationController {
      */
     private SessionUser lecture(HttpSession session) {
         SessionUser su = Acces.connecte(session);
-        if (Acces.aRole(su, Acces.ADMIN, Acces.DG, Acces.FINANCE, Acces.RESPONSABLE_APPRO, Acces.ACHETEUR)
+        if (Acces.aRole(su, Acces.ADMIN, Acces.DG, Acces.RESPONSABLE_APPRO, Acces.ACHETEUR)
                 || arbitrage.estAutoriteAvisFinance(su.getId())) {
             return su;
         }
-        throw new AccesRefuseException("Accès réservé aux acteurs Approvisionnement, à la Finance et au DG.");
+        throw new AccesRefuseException("Accès réservé aux acheteurs, au Responsable Appro, au DAF et au DG.");
     }
 
     /** Matrice §2.2 : consultation et pro-formas par l'Acheteur (●) ou le Responsable Appro (○) — pas l'ADMIN technique. */

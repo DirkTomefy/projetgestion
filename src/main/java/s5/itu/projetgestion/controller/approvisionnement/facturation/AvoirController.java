@@ -16,7 +16,8 @@ import s5.itu.projetgestion.service.approvisionnement.facturation.AvoirService.*
 public class AvoirController {
 
     private static final String TYPE_ENTITE = AvoirService.TYPE_ENTITE;
-    private static final String[] ROLES_LECTURE = {Acces.FINANCE, Acces.DG, Acces.RESPONSABLE_APPRO};
+    /** Documents comptables : Finance et DG ; le service Appro n'y a pas accès. */
+    private static final String[] ROLES_LECTURE = {Acces.FINANCE, Acces.DG};
 
     private final AvoirService service;
 

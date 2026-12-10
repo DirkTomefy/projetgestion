@@ -966,7 +966,7 @@ public class DemandeAchatService implements DemandeAchatPort {
             }
             case "a-traiter" -> {
                 if (!Acces.aRole(su, Acces.ACHETEUR, Acces.RESPONSABLE_APPRO, Acces.MAGASINIER,
-                        Acces.FINANCE, Acces.DG, Acces.ADMIN)) {
+                        Acces.DG, Acces.ADMIN)) {
                     throw new AccesRefuseException("L'onglet « À traiter » est réservé aux acteurs Approvisionnement.");
                 }
                 resultat = daRepo.findATraiter(
@@ -974,7 +974,7 @@ public class DemandeAchatService implements DemandeAchatPort {
                         etatFiltre, qFiltre, pageable);
             }
             case "toutes" -> {
-                if (Acces.aRole(su, Acces.ADMIN, Acces.DG, Acces.FINANCE,
+                if (Acces.aRole(su, Acces.ADMIN, Acces.DG,
                         Acces.RESPONSABLE_APPRO, Acces.ACHETEUR, Acces.MAGASINIER)) {
                     resultat = daRepo.findToutes(etatFiltre, qFiltre, pageable);
                 } else {

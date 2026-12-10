@@ -101,10 +101,10 @@ public class ApproAccueilService {
         }
         if (Acces.aRole(su, Acces.FINANCE)) {
             ajouter(l, "FACTURES_LITIGE", compter("SELECT count(*) FROM facture_fournisseur WHERE etat = 'BLOQUEE_LITIGE'"),
-                    "facture(s) fournisseur bloquée(s) en litige", "/appro/commandes", "alert");
+                    "facture(s) fournisseur bloquée(s) en litige", "/appro/factures", "alert");
             ajouter(l, "FACTURES_A_PAYER", compter(
                             "SELECT count(*) FROM facture_fournisseur WHERE etat IN ('VALIDEE_A_PAYER', 'PARTIELLEMENT_PAYEE')"),
-                    "facture(s) fournisseur à payer", "/appro/commandes", "wallet");
+                    "facture(s) fournisseur à payer", "/appro/factures", "wallet");
         }
         // Inventaires : sous le seuil, ResponsableAppro, Finance ou DG hors auteurs du comptage ; au-delà, poste_dg seul (RG-INV)
         if (Acces.aRole(su, Acces.RESPONSABLE_APPRO, Acces.FINANCE) || occupe(su, "poste_dg", "APPROVISIONNEMENT")) {

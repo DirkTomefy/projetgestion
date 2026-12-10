@@ -22,7 +22,7 @@ public class ReclamationController {
 
     private static final String[] ROLES_LECTURE = {
             Acces.ACHETEUR, Acces.RESPONSABLE_APPRO, Acces.MAGASINIER, Acces.CONTROLEUR_QUALITE,
-            Acces.FINANCE, Acces.DG, Acces.ADMIN
+            Acces.DG, Acces.ADMIN
     };
     private static final String TYPE_ENTITE = "RECLAMATION_FOURNISSEUR";
 
