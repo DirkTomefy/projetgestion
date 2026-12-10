@@ -94,14 +94,22 @@ public class ArticleReferentielService {
             String tracabilite,
             Boolean estStockable,
             Boolean actif,
-            String typeArticle
+            String typeArticle,
+            Integer dureeVieMois
     ) {
+        public ArticleRequest(String sku, String libelle, String description, Integer idFamille, String categorie,
+                              Integer idUniteBase, BigDecimal tauxTva, String valorisation, String tracabilite,
+                              Boolean estStockable, Boolean actif, String typeArticle) {
+            this(sku, libelle, description, idFamille, categorie, idUniteBase, tauxTva, valorisation, tracabilite,
+                    estStockable, actif, typeArticle, null);
+        }
+
         /** Sans type : il est déduit de la catégorie (compatibilité). */
         public ArticleRequest(String sku, String libelle, String description, Integer idFamille, String categorie,
                               Integer idUniteBase, BigDecimal tauxTva, String valorisation, String tracabilite,
                               Boolean estStockable, Boolean actif) {
             this(sku, libelle, description, idFamille, categorie, idUniteBase, tauxTva, valorisation, tracabilite,
-                    estStockable, actif, null);
+                    estStockable, actif, null, null);
         }
     }
 
@@ -124,7 +132,8 @@ public class ArticleReferentielService {
             boolean estStockable,
             boolean actif,
             boolean utilise,
-            LocalDateTime dateCreation
+            LocalDateTime dateCreation,
+            Integer dureeVieMois
     ) {}
 
     public record ConversionRequest(Integer idUnite, BigDecimal facteur) {}
@@ -331,6 +340,7 @@ public class ArticleReferentielService {
         a.setValorisation(valorisation);
         a.setTracabilite(tracabilite);
         a.setEstStockable(estStockable);
+        a.setDureeVieMois(validerDureeVie(type, req.dureeVieMois()));
         a.setActif(req.actif() == null || req.actif());
         a.setDateCreation(LocalDateTime.now());
 
@@ -407,6 +417,7 @@ public class ArticleReferentielService {
         a.setValorisation(valorisation);
         a.setTracabilite(tracabilite);
         a.setEstStockable(estStockable);
+        a.setDureeVieMois(validerDureeVie(type, req.dureeVieMois()));
         if (req.actif() != null) a.setActif(req.actif());
 
         Article saved = articleRepo.save(a);
@@ -500,6 +511,16 @@ public class ArticleReferentielService {
      * Type et catégorie cohérents : un produit a une catégorie d'usage ; un service ou une immobilisation a une
      * catégorie égale à son type (catégorie facultative dans la requête). Sans type, il est déduit de la catégorie.
      */
+    /** La durée de vie n'a de sens que pour une immobilisation (amortissement) ; elle doit alors être > 0. */
+    private Integer validerDureeVie(String type, Integer duree) {
+        if (duree == null) return null;
+        if (!TYPE_IMMOBILISATION.equals(type)) {
+            throw new IllegalArgumentException("La durée de vie ne s'applique qu'aux articles de type IMMOBILISATION.");
+        }
+        if (duree <= 0) throw new IllegalArgumentException("La durée de vie doit être strictement positive (mois).");
+        return duree;
+    }
+
     private String[] resoudreTypeEtCategorie(String typeDemande, String categorieDemandee) {
         String categorie = categorieDemandee == null || categorieDemandee.isBlank() ? null
                 : validerEnum(categorieDemandee, CATEGORIES, "Catégorie article");
@@ -579,7 +600,7 @@ public class ArticleReferentielService {
                 a.getTypeArticle(), a.getCategorie(),
                 a.getIdUniteBase(), u != null ? u.getCode() : null, u != null ? u.getLibelle() : null,
                 a.getTauxTva(), a.getValorisation(), a.getTracabilite(),
-                a.isEstStockable(), a.isActif(), utilise, a.getDateCreation()
+                a.isEstStockable(), a.isActif(), utilise, a.getDateCreation(), a.getDureeVieMois()
         );
     }
 

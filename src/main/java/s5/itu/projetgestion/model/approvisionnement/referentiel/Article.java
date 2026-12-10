@@ -52,6 +52,13 @@ public class Article {
     @Column(name = "date_creation", nullable = false)
     private LocalDateTime dateCreation = LocalDateTime.now();
 
+    /** Durée de vie (mois) proposée par défaut pour les fiches d'immobilisation de cet article. */
+    @Column(name = "duree_vie_mois")
+    private Integer dureeVieMois;
+
+    public Integer getDureeVieMois() { return dureeVieMois; }
+    public void setDureeVieMois(Integer dureeVieMois) { this.dureeVieMois = dureeVieMois; }
+
     public Integer getId() { return id; }
     public void setId(Integer id) { this.id = id; }
     public String getSku() { return sku; }

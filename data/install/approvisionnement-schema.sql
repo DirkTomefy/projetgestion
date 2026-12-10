@@ -144,6 +144,8 @@ CREATE TABLE article (
     est_stockable boolean DEFAULT true NOT NULL,
     actif boolean DEFAULT true NOT NULL,
     date_creation TIMESTAMP DEFAULT now() NOT NULL,
+    duree_vie_mois integer,
+    CONSTRAINT ck_article_duree_vie CHECK (duree_vie_mois IS NULL OR (duree_vie_mois > 0 AND type_article = 'IMMOBILISATION')),
     CONSTRAINT ck_article_categorie CHECK (categorie IN (
         'MATIERE_PREMIERE', 'MARCHANDISE_REVENTE', 'FOURNITURE',
         'EQUIPEMENT', 'IMMOBILISATION', 'SERVICE'
@@ -986,6 +988,9 @@ CREATE TABLE immobilisation (
     date_acquisition date NOT NULL,
     duree_mois integer,
     date_mise_service date,
+    valeur_residuelle numeric(18,2) DEFAULT 0 NOT NULL,
+    amortissement_cumule numeric(18,2) DEFAULT 0 NOT NULL,
+    date_fin_amortissement date,
     statut VARCHAR(20) DEFAULT 'EN_STOCK' NOT NULL,
     id_unite_orga integer REFERENCES unite_orga(id),
     id_site integer REFERENCES site(id),
@@ -995,10 +1000,25 @@ CREATE TABLE immobilisation (
     version integer DEFAULT 0 NOT NULL,
     CONSTRAINT ck_immo_valeur CHECK (valeur >= 0),
     CONSTRAINT ck_immo_duree CHECK (duree_mois IS NULL OR duree_mois > 0),
+    CONSTRAINT ck_immo_residuelle CHECK (valeur_residuelle >= 0 AND valeur_residuelle <= valeur),
     CONSTRAINT ck_immo_statut CHECK (statut IN (
-        'EN_STOCK', 'EN_SERVICE', 'EN_MAINTENANCE', 'REFORME', 'CEDE'
+        'EN_STOCK', 'EN_SERVICE', 'EN_MAINTENANCE', 'AMORTI', 'REFORME', 'CEDE'
     ))
 );
+
+CREATE TABLE amortissement_ligne (
+    id SERIAL PRIMARY KEY,
+    id_immobilisation integer NOT NULL REFERENCES immobilisation(id) ON DELETE CASCADE,
+    periode date NOT NULL,
+    dotation numeric(18,2) NOT NULL,
+    cumul numeric(18,2) NOT NULL,
+    vnc numeric(18,2) NOT NULL,
+    comptabilise boolean DEFAULT false NOT NULL,
+    date_comptabilisation TIMESTAMP,
+    CONSTRAINT uq_amort_immo_periode UNIQUE (id_immobilisation, periode),
+    CONSTRAINT ck_amort_dotation CHECK (dotation >= 0)
+);
+CREATE INDEX idx_amort_periode ON amortissement_ligne (periode, comptabilise);
 
 CREATE TABLE histo_immobilisation_affectation (
     id SERIAL PRIMARY KEY,

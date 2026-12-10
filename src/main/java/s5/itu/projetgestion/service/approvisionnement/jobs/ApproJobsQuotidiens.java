@@ -42,13 +42,16 @@ public class ApproJobsQuotidiens {
     private final NotificationService notifications;
     private final PolitiqueApproService politique;
     private final DemandeAchatPort demandesAchat;
+    private final s5.itu.projetgestion.service.approvisionnement.immobilisation.ImmobilisationService immobilisations;
 
     public ApproJobsQuotidiens(JdbcTemplate jdbc, NotificationService notifications, PolitiqueApproService politique,
-                               DemandeAchatPort demandesAchat) {
+                               DemandeAchatPort demandesAchat,
+                               s5.itu.projetgestion.service.approvisionnement.immobilisation.ImmobilisationService immobilisations) {
         this.jdbc = jdbc;
         this.notifications = notifications;
         this.politique = politique;
         this.demandesAchat = demandesAchat;
+        this.immobilisations = immobilisations;
     }
 
     // ------------------------------------------------------------------ 00:30 stock bas
@@ -153,6 +156,18 @@ public class ApproJobsQuotidiens {
         return demandesAchat.confirmerReceptionsInternesEchues(DELAI_CONFIRMATION_INTERNE_JOURS);
     }
 
+    // ------------------------------------------------------------------ 1er du mois 01:00 amortissements
+
+    @Scheduled(cron = "${app.appro.cron.amortissements:0 0 1 1 * *}")
+    public void planifAmortissements() {
+        executer("amortissements des immobilisations", this::comptabiliserAmortissements);
+    }
+
+    /** Comptabilise les dotations échues jusqu'au mois courant (idempotent, rattrape les mois manqués). */
+    public int comptabiliserAmortissements() {
+        return immobilisations.comptabiliserJusqua(java.time.YearMonth.now());
+    }
+
     // ------------------------------------------------------------------ Démarrage
 
     @EventListener(ApplicationReadyEvent.class)
@@ -161,6 +176,7 @@ public class ApproJobsQuotidiens {
         planifBcEnRetard();
         planifEcheances();
         planifReceptionsInternes();
+        planifAmortissements();
     }
 
     private static void executer(String nom, java.util.function.IntSupplier tache) {
