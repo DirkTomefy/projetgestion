@@ -4,7 +4,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
 import java.util.Map;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -16,10 +15,9 @@ import s5.itu.projetgestion.service.approvisionnement.port.CompteurReferenceServ
 /**
  * Implémentation provisoire du contrat C7 (côté P5) : crée l'avoir QUANTITE d'un bon de retour suite = AVOIR,
  * une ligne par ligne retournée, valorisée au prix et au taux de TVA de la ligne de BC (RG-RET-04).
- * À supprimer quand l'AvoirService de P5 fournit sa propre implémentation de {@link AvoirPort}.
+ * Pas de @ConditionalOnMissingBean (ignoré sur un @Service scanné) : à supprimer quand l'AvoirService de P5 fournit sa propre implémentation de {@link AvoirPort}.
  */
 @Service
-@ConditionalOnMissingBean(AvoirPort.class)
 @Transactional
 public class AvoirPortJdbc implements AvoirPort {
 

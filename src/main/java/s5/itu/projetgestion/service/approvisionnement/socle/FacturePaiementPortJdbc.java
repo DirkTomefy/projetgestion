@@ -3,7 +3,6 @@ package s5.itu.projetgestion.service.approvisionnement.socle;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -14,10 +13,9 @@ import s5.itu.projetgestion.service.approvisionnement.port.FacturePaiementPort;
 /**
  * Implémentation provisoire du contrat C8 en lecture/écriture JDBC directe sur facture_fournisseur,
  * avoir_affectation, paiement_affectation et litige_facture.
- * À supprimer quand le service facturation de P5 fournit sa propre implémentation de {@link FacturePaiementPort}.
+ * Pas de @ConditionalOnMissingBean (ignoré sur un @Service scanné) : à supprimer quand le service facturation de P5 fournit sa propre implémentation de {@link FacturePaiementPort}.
  */
 @Service
-@ConditionalOnMissingBean(FacturePaiementPort.class)
 @Transactional
 public class FacturePaiementPortJdbc implements FacturePaiementPort {
 

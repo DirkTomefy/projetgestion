@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
@@ -68,12 +69,12 @@ public class ReceptionService {
     private final CompteurReferenceService compteur;
     private final PolitiqueApproService politique;
     private final HistoEtatService histoEtat;
-    private final ImmobilisationPort immobilisation;
+    private final ObjectProvider<ImmobilisationPort> immobilisation;
 
     public ReceptionService(ReceptionRepository receptionRepo, ReceptionLigneRepository ligneRepo, JdbcTemplate jdbc,
                             StockService stock, ReferentielLookupPort referentiel, CompteurReferenceService compteur,
                             PolitiqueApproService politique, HistoEtatService histoEtat,
-                            ImmobilisationPort immobilisation) {
+                            ObjectProvider<ImmobilisationPort> immobilisation) {
         this.receptionRepo = receptionRepo;
         this.ligneRepo = ligneRepo;
         this.jdbc = jdbc;
@@ -270,8 +271,9 @@ public class ReceptionService {
                             su.getId()));
                 }
             }
-            if ("IMMOBILISATION".equals(art.categorie()) && l.getQteAcceptee().signum() > 0) {
-                immobilisation.creerDepuisReception(l.getId(), art.id(),
+            ImmobilisationPort c6 = immobilisation.getIfAvailable();
+            if (c6 != null && "IMMOBILISATION".equals(art.categorie()) && l.getQteAcceptee().signum() > 0) {
+                c6.creerDepuisReception(l.getId(), art.id(),
                         l.getQteAcceptee().multiply(facteur).setScale(0, RoundingMode.DOWN).intValueExact(),
                         pu.divide(facteur, 2, RoundingMode.HALF_UP), r.getDateReception());
             }
