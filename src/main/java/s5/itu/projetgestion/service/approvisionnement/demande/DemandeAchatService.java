@@ -220,7 +220,11 @@ public class DemandeAchatService implements DemandeAchatPort {
         Integer idUniteDefaut = resoudreUniteUtilisateur(su);
         boolean peutMp = Acces.aRole(su, Acces.ACHETEUR, Acces.RESPONSABLE_APPRO);
 
+     
+        boolean peutImputer = peutChoisirImputation(su);
+
         List<FormulaireDaOptionsDto.UniteOption> unitesOrga = uniteRepo.findAllAvecRelations().stream()
+                .filter(u -> peutImputer || u.getId().equals(idUniteDefaut))   // <-- ajouté
                 .map(u -> new FormulaireDaOptionsDto.UniteOption(
                         u.getId(), u.getCode(), u.getLibelle(), u.getType(),
                         u.getUniteMere() == null ? null : u.getUniteMere().getLibelle()))
@@ -283,7 +287,7 @@ public class DemandeAchatService implements DemandeAchatPort {
             );
         });
 
-        return new FormulaireDaOptionsDto(idUniteDefaut, peutMp, unitesOrga, depots, articles);
+        return new FormulaireDaOptionsDto(idUniteDefaut, peutMp, unitesOrga, depots, articles, peutImputer);
     }
 
     // =========================================================================
@@ -296,9 +300,9 @@ public class DemandeAchatService implements DemandeAchatPort {
 
         String nature = normaliserNature(req.nature());
         verifierDroitNature(nature, su);
-
         Integer idUniteEmettrice = resoudreUniteUtilisateur(su);
-        Integer idUniteImputation = resoudreUniteImputation(req.idUniteImputation(), idUniteEmettrice, nature);
+        Integer demande = imposerImputation(req.idUniteImputation(), idUniteEmettrice, su);   // <-- ajouté
+        Integer idUniteImputation = resoudreUniteImputation(demande, idUniteEmettrice, nature); // <-- demande au lieu de req.idUniteImputation()
         if (idUniteEmettrice == null) {
             idUniteEmettrice = idUniteImputation;
         }
@@ -340,9 +344,9 @@ public class DemandeAchatService implements DemandeAchatPort {
 
         String nature = normaliserNature(req.nature());
         verifierDroitNature(nature, su);
-        Integer idUniteImputation = resoudreUniteImputation(req.idUniteImputation(), da.getIdUniteEmettrice(), nature);
+        Integer demande = imposerImputation(req.idUniteImputation(), da.getIdUniteEmettrice(), su);  // <-- ajouté
+        Integer idUniteImputation = resoudreUniteImputation(demande, da.getIdUniteEmettrice(), nature);
         validerEnteteBrouillon(req);
-
         da.setNature(nature);
         da.setIdUniteImputation(idUniteImputation);
         da.setIdDepotCible(req.idDepotCible());
@@ -1532,6 +1536,21 @@ public class DemandeAchatService implements DemandeAchatPort {
             throw new AccesRefuseException(
                     "Les demandes d'achat de nature MATIERE_PREMIERE sont réservées aux rôles Acheteur et ResponsableAppro.");
         }
+    }
+
+    /** RG-DA-12 : seuls Service Achat (Acheteur, ResponsableAppro) et DG peuvent imputer sur une autre unité. */
+    private boolean peutChoisirImputation(SessionUser su) {
+        return Acces.aRole(su, Acces.ACHETEUR, Acces.RESPONSABLE_APPRO, Acces.DG);
+    }
+
+    /** Renvoie l'imputation demandée si autorisée, sinon impose l'unité émettrice (403 si autre unité). */
+    private Integer imposerImputation(Integer idDemande, Integer idUniteEmettrice, SessionUser su) {
+        if (peutChoisirImputation(su)) return idDemande;
+        if (idDemande != null && !idDemande.equals(idUniteEmettrice)) {
+            throw new AccesRefuseException(
+                    "Vous ne pouvez faire une demande d'achat que pour votre propre unité.");
+        }
+        return idUniteEmettrice;
     }
 
     private void validerEnteteBrouillon(DemandeAchatRequest req) {
