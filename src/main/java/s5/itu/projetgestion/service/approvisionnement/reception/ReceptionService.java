@@ -33,6 +33,7 @@ import s5.itu.projetgestion.service.approvisionnement.port.ReferentielLookupPort
 import s5.itu.projetgestion.service.approvisionnement.port.ReferentielLookupPort.ArticleInfoDto;
 import s5.itu.projetgestion.service.approvisionnement.port.StockService;
 import s5.itu.projetgestion.service.approvisionnement.commande.EngagementAchatService;
+import s5.itu.projetgestion.service.approvisionnement.retour.NoteQualiteService;
 import s5.itu.projetgestion.service.notification.NotificationService;
 
 /**
@@ -77,14 +78,14 @@ public class ReceptionService {
     private final HistoEtatService histoEtat;
     private final ObjectProvider<ImmobilisationPort> immobilisation;
     private final EngagementAchatService engagement;
-    private final QualiteFournisseurService qualite;
+    private final NoteQualiteService noteQualite;
     private final ObjectProvider<NotificationService> notifications;
 
     public ReceptionService(ReceptionRepository receptionRepo, ReceptionLigneRepository ligneRepo, JdbcTemplate jdbc,
                             StockService stock, ReferentielLookupPort referentiel, CompteurReferenceService compteur,
                             PolitiqueApproService politique, HistoEtatService histoEtat,
                             ObjectProvider<ImmobilisationPort> immobilisation, EngagementAchatService engagement,
-                            QualiteFournisseurService qualite, ObjectProvider<NotificationService> notifications) {
+                            NoteQualiteService noteQualite, ObjectProvider<NotificationService> notifications) {
         this.receptionRepo = receptionRepo;
         this.ligneRepo = ligneRepo;
         this.jdbc = jdbc;
@@ -95,7 +96,7 @@ public class ReceptionService {
         this.histoEtat = histoEtat;
         this.immobilisation = immobilisation;
         this.engagement = engagement;
-        this.qualite = qualite;
+        this.noteQualite = noteQualite;
         this.notifications = notifications;
     }
 
@@ -311,7 +312,7 @@ public class ReceptionService {
         majEtatBc(r.getIdBc(), (String) bc.get("etat"), su.getId(), r.getReference());
         histoEtat.tracer(TYPE_ENTITE, id, avant, Reception.ETAT_VALIDEE, su.getId(), null,
                 Reception.ETAT_CONTROLE_QUALITE.equals(avant) ? "Validée après contrôle qualité" : null);
-        qualite.recalculerNoteQualite((Integer) bc.get("id_tiers"));
+        noteQualite.recalculer((Integer) bc.get("id_tiers"));
         notifierAcheteur(r.getIdBc(), "RECEPTION_VALIDEE", "Réception " + r.getReference() + " validée sur le BC "
                 + bc.get("reference") + ".", id);
         return fiche(id);
@@ -441,7 +442,7 @@ public class ReceptionService {
         majEtatBc(idBc, etatBc, su.getId(), ref + " (requalification)");
         histoEtat.tracer(TYPE_ENTITE, (Integer) rl.get("id_reception"), Reception.ETAT_VALIDEE, Reception.ETAT_VALIDEE,
                 su.getId(), null, "RG-REC-08 : requalification de " + plain(qte) + " " + art.sku() + " — " + req.motif().trim());
-        qualite.recalculerNoteQualite((Integer) bc.get("id_tiers"));
+        noteQualite.recalculer((Integer) bc.get("id_tiers"));
         return fiche((Integer) rl.get("id_reception"), su);
     }
 

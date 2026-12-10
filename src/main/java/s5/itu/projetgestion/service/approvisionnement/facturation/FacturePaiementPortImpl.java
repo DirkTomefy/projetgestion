@@ -1,4 +1,4 @@
-package s5.itu.projetgestion.service.approvisionnement.socle;
+package s5.itu.projetgestion.service.approvisionnement.facturation;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -11,13 +11,12 @@ import org.springframework.web.server.ResponseStatusException;
 import s5.itu.projetgestion.service.approvisionnement.port.FacturePaiementPort;
 
 /**
- * Implémentation provisoire du contrat C8 en lecture/écriture JDBC directe sur facture_fournisseur,
- * avoir_affectation, paiement_affectation et litige_facture.
- * Pas de @ConditionalOnMissingBean (ignoré sur un @Service scanné) : à supprimer quand le service facturation de P5 fournit sa propre implémentation de {@link FacturePaiementPort}.
+ * Contrat C8 (P5 → P3) : factures payables, reste à payer (TTC − avoirs imputés − paiements affectés),
+ * passage PARTIELLEMENT_PAYEE / SOLDEE et séparation saisie + déblocage de litige / paiement (RG-DRT-A02 n°3).
  */
 @Service
 @Transactional
-public class FacturePaiementPortJdbc implements FacturePaiementPort {
+public class FacturePaiementPortImpl implements FacturePaiementPort {
 
     public static final String VALIDEE_A_PAYER = "VALIDEE_A_PAYER";
     public static final String PARTIELLEMENT_PAYEE = "PARTIELLEMENT_PAYEE";
@@ -33,7 +32,7 @@ public class FacturePaiementPortJdbc implements FacturePaiementPort {
 
     private final JdbcTemplate jdbc;
 
-    public FacturePaiementPortJdbc(JdbcTemplate jdbc) {
+    public FacturePaiementPortImpl(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
 

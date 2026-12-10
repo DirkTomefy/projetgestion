@@ -17,7 +17,6 @@ import s5.itu.projetgestion.model.approvisionnement.retour.ReclamationFournisseu
 import s5.itu.projetgestion.repository.approvisionnement.retour.ReclamationFournisseurRepository;
 import s5.itu.projetgestion.service.approvisionnement.port.CompteurReferenceService;
 import s5.itu.projetgestion.service.approvisionnement.port.HistoEtatService;
-import s5.itu.projetgestion.service.approvisionnement.reception.QualiteFournisseurService;
 import s5.itu.projetgestion.service.commun.FileStorageService;
 import s5.itu.projetgestion.repository.commun.TypeDocumentRepository;
 import org.springframework.web.multipart.MultipartFile;
@@ -42,19 +41,19 @@ public class ReclamationService {
     private final JdbcTemplate jdbc;
     private final CompteurReferenceService compteur;
     private final HistoEtatService histoEtat;
-    private final QualiteFournisseurService qualite;
+    private final NoteQualiteService noteQualite;
     private final FileStorageService fileStorage;
     private final TypeDocumentRepository typeDocumentRepo;
 
     public ReclamationService(ReclamationFournisseurRepository repo, JdbcTemplate jdbc,
                               CompteurReferenceService compteur, HistoEtatService histoEtat,
-                              QualiteFournisseurService qualite, FileStorageService fileStorage,
+                              NoteQualiteService noteQualite, FileStorageService fileStorage,
                               TypeDocumentRepository typeDocumentRepo) {
         this.repo = repo;
         this.jdbc = jdbc;
         this.compteur = compteur;
         this.histoEtat = histoEtat;
-        this.qualite = qualite;
+        this.noteQualite = noteQualite;
         this.fileStorage = fileStorage;
         this.typeDocumentRepo = typeDocumentRepo;
     }
@@ -121,7 +120,7 @@ public class ReclamationService {
         }
         r = repo.saveAndFlush(r);
         histoEtat.tracer(TYPE_ENTITE, r.getId(), null, r.getStatut(), su.getId(), null, type);
-        qualite.recalculerNoteQualite(r.getIdTiers());
+        noteQualite.recalculer(r.getIdTiers()); // RG-RET-05
         return lire(r.getId());
     }
 
