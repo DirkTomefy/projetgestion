@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<!--
+  Avoir fournisseur (facture d'avoir) — ApproPdfService.avoir.
+  Variables : a (AvoirService.AvoirFicheDto) + communes (voir pdf-commun.html).
+-->
+<html xmlns:th="http://www.thymeleaf.org" lang="fr" th:with="e=${a.entete()}">
+<head>
+<meta charset="UTF-8" />
+<title th:text="'Avoir fournisseur ' + ${e.reference()}">Avoir fournisseur</title>
+<style th:replace="~{appro/pdf-commun :: styles}"></style>
+</head>
+<body>
+<div th:replace="~{appro/pdf-commun :: pied}"></div>
+
+<table th:replace="~{appro/pdf-commun :: entete('Facture d’avoir', ${e.reference()},
+        'Du ' + ${fmt.date(e.dateAvoir())}, ${fmt.libelle('avoir', e.etat())})}"></table>
+
+<table class="blocs">
+  <tr>
+    <td><div th:replace="~{appro/pdf-commun :: fournisseur}"></div></td>
+    <td>
+      <div class="cadre droite">
+        <h2>Références</h2>
+        <div>Type : <b th:text="${fmt.libelle('typeAvoir', e.typeAvoir())}">type</b></div>
+        <div>N° avoir fournisseur : <b th:text="${e.numeroAvoirFournisseur() != null ? e.numeroAvoirFournisseur() : '—'}">N°</b></div>
+        <div>Bon de retour : <b th:text="${e.referenceBonRetour() != null ? e.referenceBonRetour() : '—'}">RET</b></div>
+        <div class="muted" th:text="'Enregistré par ' + ${e.auteur()}">auteur</div>
+      </div>
+    </td>
+  </tr>
+</table>
+
+<h3>Lignes</h3>
+<table class="lignes">
+  <thead>
+    <tr>
+      <th style="width:4%">#</th>
+      <th style="width:14%">BC</th>
+      <th style="width:13%">Réf.</th>
+      <th>Désignation</th>
+      <th class="num" style="width:9%">Qté</th>
+      <th class="num" style="width:13%">PU HT</th>
+      <th class="num" style="width:7%">TVA</th>
+      <th class="num" style="width:14%">Montant HT</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr th:if="${a.lignes().isEmpty()}"><td colspan="8" class="muted">Avoir financier global, sans ligne d'article.</td></tr>
+    <tr th:each="l, it : ${a.lignes()}">
+      <td th:text="${it.count}">1</td>
+      <td th:text="${l.referenceBc() != null ? l.referenceBc() : '—'}">BC</td>
+      <td th:text="${l.sku() != null ? l.sku() : '—'}">SKU</td>
+      <td th:text="${l.article() != null ? l.article() : '—'}">Article</td>
+      <td class="num" th:text="${fmt.qte(l.qte())}">0</td>
+      <td class="num" th:text="${fmt.montant(l.prixUnitaireHt())}">0</td>
+      <td class="num" th:text="${fmt.taux(l.tauxTva())}">20 %</td>
+      <td class="num" th:text="${fmt.montant(l.montantHt())}">0</td>
+    </tr>
+  </tbody>
+</table>
+
+<table class="totaux">
+  <tr><td>Montant HT</td><td class="num" th:text="${fmt.montant(e.montantHt())}">0</td></tr>
+  <tr><td>TVA</td><td class="num" th:text="${fmt.montant(e.montantTva())}">0</td></tr>
+  <tr class="fort"><td>Montant TTC</td><td class="num" th:text="${fmt.montant(e.montantTtc())}">0</td></tr>
+  <tr><td>Déjà imputé</td><td class="num" th:text="${fmt.montant(e.montantImpute())}">0</td></tr>
+  <tr><td>Reste à imputer</td><td class="num" th:text="${fmt.montant(e.resteAImputer())}">0</td></tr>
+</table>
+
+<th:block th:if="${!a.imputations().isEmpty()}">
+<h3>Imputations sur factures</h3>
+<table class="lignes">
+  <thead><tr><th>Facture</th><th>N° fournisseur</th><th>Imputé le</th><th>Par</th><th class="num">Montant</th></tr></thead>
+  <tbody>
+    <tr th:each="i : ${a.imputations()}">
+      <td th:text="${i.referenceFacture()}">FAC</td>
+      <td th:text="${i.numeroFournisseur()}">N°</td>
+      <td th:text="${fmt.dateHeure(i.dateImputation())}">date</td>
+      <td th:text="${i.par()}">par</td>
+      <td class="num" th:text="${fmt.montant(i.montant())}">0</td>
+    </tr>
+  </tbody>
+</table>
+</th:block>
+
+<div class="alerte" th:if="${e.etat() == 'ANNULE'}">Avoir annulé : il ne peut plus être imputé.</div>
+
+<div class="mentions">
+  <p>L'avoir vient en déduction des sommes dues au fournisseur ; il est imputé sur une ou plusieurs de ses factures.</p>
+</div>
+
+</body>
+</html>

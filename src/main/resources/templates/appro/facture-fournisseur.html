@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<!--
+  Facture fournisseur enregistrée (copie interne) — ApproPdfService.facture.
+  Variables : f (FactureService.FactureFicheDto) + communes (voir pdf-commun.html).
+-->
+<html xmlns:th="http://www.thymeleaf.org" lang="fr" th:with="e=${f.entete()}">
+<head>
+<meta charset="UTF-8" />
+<title th:text="'Facture fournisseur ' + ${e.reference()}">Facture fournisseur</title>
+<style th:replace="~{appro/pdf-commun :: styles}"></style>
+</head>
+<body>
+<div th:replace="~{appro/pdf-commun :: pied}"></div>
+
+<table th:replace="~{appro/pdf-commun :: entete('Facture fournisseur', ${e.reference()},
+        'Facture n° ' + ${e.numeroFournisseur()} + ' du ' + ${fmt.date(e.dateFacture())}, ${fmt.libelle('facture', e.etat())})}"></table>
+
+<table class="blocs">
+  <tr>
+    <td><div th:replace="~{appro/pdf-commun :: fournisseur}"></div></td>
+    <td>
+      <div class="cadre droite">
+        <h2>Références</h2>
+        <div>Bon de commande : <b th:text="${e.referenceBc() != null ? e.referenceBc() : '—'}">BC</b></div>
+        <div>N° facture fournisseur : <b th:text="${e.numeroFournisseur()}">N°</b></div>
+        <div th:text="'Échéance : ' + ${fmt.date(e.dateEcheance())}">Échéance</div>
+        <div class="muted" th:text="'Saisie par ' + ${e.saisiePar()} + ' le ' + ${fmt.dateHeure(e.dateCreation())}">Saisie</div>
+      </div>
+    </td>
+  </tr>
+</table>
+
+<h3>Lignes facturées</h3>
+<table class="lignes">
+  <thead>
+    <tr>
+      <th style="width:4%">#</th>
+      <th style="width:13%">Réf.</th>
+      <th>Désignation</th>
+      <th class="num" style="width:9%">Qté</th>
+      <th class="num" style="width:13%">PU HT</th>
+      <th class="num" style="width:12%">PU du BC</th>
+      <th class="num" style="width:7%">TVA</th>
+      <th class="num" style="width:14%">Montant HT</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr th:each="l, it : ${f.lignes()}">
+      <td th:text="${it.count}">1</td>
+      <td th:text="${l.sku() != null ? l.sku() : fmt.libelle('ligne', l.typeLigne())}">SKU</td>
+      <td th:text="${l.libelle()}">Article</td>
+      <td class="num" th:text="${fmt.qte(l.qte())}">0</td>
+      <td class="num" th:text="${fmt.montant(l.prixUnitaireHt())}">0</td>
+      <td class="num" th:text="${fmt.montant(l.prixBc())}">0</td>
+      <td class="num" th:text="${fmt.taux(l.tauxTva())}">20 %</td>
+      <td class="num" th:text="${fmt.montant(l.montantHt())}">0</td>
+    </tr>
+  </tbody>
+</table>
+
+<table class="totaux">
+  <tr><td>Total HT</td><td class="num" th:text="${fmt.montant(e.totalHt())}">0</td></tr>
+  <tr><td>TVA</td><td class="num" th:text="${fmt.montant(e.totalTva())}">0</td></tr>
+  <tr class="fort"><td>Total TTC</td><td class="num" th:text="${fmt.montant(e.totalTtc())}">0</td></tr>
+  <tr><td>Reste à payer</td><td class="num" th:text="${fmt.montant(e.resteAPayer())}">0</td></tr>
+</table>
+
+<div class="alerte" th:if="${e.nbLitigesOuverts() &gt; 0}"
+     th:text="${e.nbLitigesOuverts()} + ' litige(s) ouvert(s) au rapprochement 3 pièces : facture bloquée, non payable en l\'état.'">Litige</div>
+
+<th:block th:if="${!f.litiges().isEmpty()}">
+<h3>Litiges (rapprochement BC / réception / facture)</h3>
+<table class="lignes">
+  <thead><tr><th>Écart</th><th class="num">Écart qté</th><th class="num">Écart prix</th><th>Statut</th><th>Motif / résolution</th></tr></thead>
+  <tbody>
+    <tr th:each="g : ${f.litiges()}">
+      <td th:text="${g.typeEcart()}">PRIX</td>
+      <td class="num" th:text="${fmt.qte(g.ecartQte())}">0</td>
+      <td class="num" th:text="${fmt.montant(g.ecartPrix())}">0</td>
+      <td th:text="${fmt.libelle('litige', g.resolution())}">Ouvert</td>
+      <td>
+        <span th:text="${g.motif() != null ? g.motif() : ''}">motif</span>
+        <span th:if="${g.motifResolution() != null}" class="muted" th:text="' — ' + ${g.motifResolution()}">résolution</span>
+      </td>
+    </tr>
+  </tbody>
+</table>
+</th:block>
+
+<th:block th:if="${!f.avoirs().isEmpty()}">
+<h3>Avoirs imputés</h3>
+<table class="lignes">
+  <thead><tr><th>Avoir</th><th>Type</th><th>Imputé le</th><th class="num">Montant</th></tr></thead>
+  <tbody>
+    <tr th:each="i : ${f.avoirs()}">
+      <td th:text="${i.referenceAvoir()}">AV</td>
+      <td th:text="${fmt.libelle('typeAvoir', i.typeAvoir())}">type</td>
+      <td th:text="${fmt.dateHeure(i.dateImputation())}">date</td>
+      <td class="num" th:text="${fmt.montant(i.montant())}">0</td>
+    </tr>
+  </tbody>
+</table>
+</th:block>
+
+<th:block th:if="${!f.paiements().isEmpty()}">
+<h3>Paiements</h3>
+<table class="lignes">
+  <thead><tr><th>Paiement</th><th>Date</th><th>Mode</th><th class="num">Montant</th></tr></thead>
+  <tbody>
+    <tr th:each="p : ${f.paiements()}">
+      <td th:text="${p.referencePaiement()}">PAY</td>
+      <td th:text="${fmt.date(p.date())}">date</td>
+      <td th:text="${p.mode()}">VIREMENT</td>
+      <td class="num" th:text="${fmt.montant(p.montant())}">0</td>
+    </tr>
+  </tbody>
+</table>
+</th:block>
+
+<div class="mentions">
+  <p>Copie interne de la facture reçue du fournisseur. Paiement autorisé uniquement après rapprochement 3 pièces
+     (bon de commande, réception, facture) sans litige ouvert.</p>
+</div>
+
+</body>
+</html>

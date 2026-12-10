@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<!--
+  Bon de retour fournisseur (RET) remis au transporteur / fournisseur — ApproPdfService.bonRetour.
+  Variables : b (BonRetourService.BonRetourFicheDto), reclamation { type, description } ou null, depot
+  + communes (voir pdf-commun.html).
+-->
+<html xmlns:th="http://www.thymeleaf.org" lang="fr" th:with="e=${b.entete()}">
+<head>
+<meta charset="UTF-8" />
+<title th:text="'Bon de retour ' + ${e.reference()}">Bon de retour</title>
+<style th:replace="~{appro/pdf-commun :: styles}"></style>
+</head>
+<body>
+<div th:replace="~{appro/pdf-commun :: pied}"></div>
+
+<table th:replace="~{appro/pdf-commun :: entete('Bon de retour', ${e.reference()},
+        'Date : ' + ${fmt.date(e.dateRetour())}, ${fmt.libelle('retour', e.etat())})}"></table>
+
+<div class="alerte" th:if="${e.etat() == 'BROUILLON'}">Brouillon : ce bon de retour n'est pas encore validé, la marchandise n'est pas sortie du stock.</div>
+
+<table class="blocs">
+  <tr>
+    <td><div th:replace="~{appro/pdf-commun :: fournisseur}"></div></td>
+    <td>
+      <div class="cadre droite">
+        <h2>Origine</h2>
+        <div>Bon de commande : <b th:text="${e.referenceBc() != null ? e.referenceBc() : '—'}">BC</b></div>
+        <div>Réception : <b th:text="${e.referenceReception()}">REC</b></div>
+        <div th:if="${depot != null}" th:text="'Dépôt : ' + ${depot}">Dépôt</div>
+        <div>Réclamation : <b th:text="${e.referenceReclamation() != null ? e.referenceReclamation() : '—'}">RECL</b></div>
+      </div>
+    </td>
+  </tr>
+</table>
+
+<table class="infos">
+  <tr>
+    <td class="lib">Suite attendue</td><td th:text="${fmt.libelle('suite', e.suite())}">Avoir</td>
+    <td class="lib">Établi par</td><td th:text="${e.auteur()}">Magasinier</td>
+  </tr>
+  <tr th:if="${reclamation != null}">
+    <td class="lib">Motif réclamé</td><td th:text="${fmt.libelle('reclamation', reclamation.type)}">Défaut</td>
+    <td class="lib">Avoir / remplacement</td>
+    <td th:text="${e.referenceAvoir() != null ? e.referenceAvoir() : (e.referenceReceptionRemplacement() != null ? e.referenceReceptionRemplacement() : 'En attente')}">—</td>
+  </tr>
+</table>
+
+<div class="note" th:if="${e.motif() != null or (reclamation != null and reclamation.description != '')}">
+  <b>Motif du retour : </b><span th:text="${e.motif() != null ? e.motif() : reclamation.description}">motif</span>
+</div>
+
+<h3>Articles retournés</h3>
+<table class="lignes">
+  <thead>
+    <tr>
+      <th style="width:4%">#</th>
+      <th style="width:15%">Réf.</th>
+      <th>Désignation</th>
+      <th style="width:14%">Lot</th>
+      <th class="num" style="width:11%">Qté</th>
+      <th style="width:9%">Unité</th>
+      <th class="num" style="width:13%">PU HT (BC)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr th:each="l, it : ${b.lignes()}">
+      <td th:text="${it.count}">1</td>
+      <td th:text="${l.sku()}">SKU</td>
+      <td th:text="${l.article()}">Article</td>
+      <td th:text="${l.numeroLot() != null ? l.numeroLot() : '—'}">Lot</td>
+      <td class="num" th:text="${fmt.qte(l.quantite())}">0</td>
+      <td th:text="${l.unite()}">u</td>
+      <td class="num" th:text="${fmt.montant(l.prixUnitaireHt())}">0</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="mentions">
+  <p>Marchandise refusée à la réception, sortie de la quarantaine du dépôt. Le retour ne modifie pas le reliquat
+     du bon de commande. Merci de rappeler la référence <b th:text="${e.reference()}">RET</b> sur l'avoir ou la livraison de remplacement.</p>
+</div>
+
+<table class="signatures">
+  <tr>
+    <td><div class="zone">Remis par (magasinier) — nom, date, signature</div></td>
+    <td><div class="zone">Reçu par le fournisseur / transporteur — nom, date, cachet, signature</div></td>
+  </tr>
+</table>
+
+</body>
+</html>
