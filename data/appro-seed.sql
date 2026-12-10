@@ -10,7 +10,7 @@
 --     adresses en @demo.test (domaine réservé : aucun email ne peut partir vers une vraie boîte) ;
 --   * politique : poste_daf = 2, poste_dg = 1 ;
 --   * référentiels : entité, site, dépôt central (DISP + QUAR), familles, unités (1 CARTON = 12 UNITE),
---     articles, fournisseurs A / B / C du fil rouge avec leur RIB ;
+--     articles, fournisseurs A / B / C du fil rouge avec leur RIB et leurs tarifs sur la matière première ;
 --   * budgets APPROVISIONNEMENT 2026 et 2027 : 5 000 000 Ar sur DEP-PROD, 2 000 000 Ar sur DEP-DEV ;
 --   * engagement de reprise : un BC ENVOYE de 3 200 000 Ar HT sur DEP-PROD pour chaque exercice
 --     (disponible Production = 1 800 000 Ar, étape 6 de la démo, quelle que soit l'année de la date souhaitée) ;
@@ -19,6 +19,7 @@
 -- Les documents de reprise utilisent des références « …-REPRISE-… » : les compteurs officiels ne sont pas
 -- consommés, la démo produit donc bien DA-2026-0001, CF-2026-0001 et BC-2026-0001.
 -- Le script peut être relancé sans erreur ni doublon.
+-- Il se termine par une vérification des prérequis des 16 étapes (§8.2) : il échoue et annule tout si l'un manque.
 -- =====================================================================
 BEGIN;
 
@@ -215,6 +216,16 @@ FROM (VALUES
 JOIN tiers t ON t.code = r.code
 WHERE NOT EXISTS (SELECT 1 FROM coordonnees_bancaires_tiers c WHERE c.id_tiers = t.id);
 
+-- Tarifs fournisseur du fil rouge sur la matière première de l'étape 4 (écran TarifsFournisseur.vue) :
+-- A = 10 000 Ar / 2 j, B = 9 500 Ar / 14 j, C = 9 800 Ar / 7 j (prix HT par unité, valables sur 2026-2027)
+INSERT INTO tarif_fournisseur (id_tiers, id_article, id_unite, prix_ht, delai_livraison_jours, date_debut, date_fin)
+SELECT t.id, a.id, u.id, r.prix, r.delai, DATE '2026-01-01', DATE '2027-12-31'
+FROM (VALUES ('FRS-A', 10000.00, 2), ('FRS-B', 9500.00, 14), ('FRS-C', 9800.00, 7)) AS r(code, prix, delai)
+JOIN tiers t ON t.code = r.code
+JOIN article a ON a.sku = 'MP-COMP-001'
+JOIN unite_mesure u ON u.code = 'UNITE'
+WHERE NOT EXISTS (SELECT 1 FROM tarif_fournisseur x WHERE x.id_tiers = t.id AND x.id_article = a.id);
+
 -- ------------------------------------------------------------------ 7. Budgets APPROVISIONNEMENT validés
 INSERT INTO budget_unite (id_unite_orga, exercice, montant, montant_propose, statut, id_user_propose, id_user_decision,
                           date_decision, commentaire, nature)
@@ -342,6 +353,88 @@ BEGIN
     INSERT INTO valorisation_article_depot (id_article, id_depot, qte_valorisee, cump)
     VALUES (v_article, v_depot, 12, 25000)
     ON CONFLICT (id_article, id_depot) DO NOTHING;
+END $$;
+
+-- ------------------------------------------------------------------ 10. Vérification du scénario complet (§8.2, 16 étapes)
+-- Chaque prérequis manquant fait échouer le script (RAISE EXCEPTION) : la transaction est annulée et rien n'est chargé.
+DO $$
+DECLARE
+    manque text[] := ARRAY[]::text[];
+    v_n    numeric;
+    -- Une DA hors reprise existe : la démo a commencé, l'état initial (stock, disponible, compteurs) a changé normalement
+    v_demo boolean := EXISTS (SELECT 1 FROM demande_achat WHERE reference NOT LIKE '%-REPRISE-%');
+BEGIN
+    -- Comptes actifs avec leur rôle (étapes 1 à 16)
+    SELECT array_agg(x.login || ' (' || x.role || ')') INTO STRICT manque
+    FROM (VALUES ('manager.dev', 'Manager'), ('dsi', NULL), ('acheteur', 'Acheteur'), ('resp.appro', 'ResponsableAppro'),
+                 ('magasinier', 'Magasinier'), ('cq', 'ControleurQualite'), ('comptable', 'Finance'),
+                 ('finance.daf', 'Finance'), ('dg', 'DG')) AS x(login, role)
+    WHERE NOT EXISTS (
+        SELECT 1 FROM "user" u
+        WHERE u.login = x.login AND u.statut = 'ACTIF'
+          AND (x.role IS NULL OR EXISTS (SELECT 1 FROM user_role ur JOIN role r ON r.id = ur.id_role
+                                         WHERE ur.id_user = u.id AND r.libelle = x.role)));
+    manque := COALESCE(manque, ARRAY[]::text[]);
+
+    -- Étape 2 : le N+1 de manager.dev est occupé par dsi
+    IF NOT EXISTS (SELECT 1 FROM "user" m
+                   JOIN affectation am ON am.id_employe = m.id_employe AND am.date_fin IS NULL
+                   JOIN poste pm ON pm.id = am.id_poste
+                   JOIN affectation ad ON ad.id_poste = pm.id_superieur_direct AND ad.date_fin IS NULL
+                   JOIN "user" d ON d.id_employe = ad.id_employe AND d.login = 'dsi'
+                   WHERE m.login = 'manager.dev') THEN
+        manque := manque || 'N+1 de manager.dev = dsi';
+    END IF;
+    -- Étapes 6 et 7 : poste_daf et poste_dg occupés par finance.daf et dg (RG-DRT-A03)
+    IF NOT EXISTS (SELECT 1 FROM politique_appro pa JOIN affectation a ON a.id_poste = pa.valeur::int AND a.date_fin IS NULL
+                   JOIN "user" u ON u.id_employe = a.id_employe AND u.login = 'finance.daf' WHERE pa.cle = 'poste_daf') THEN
+        manque := manque || 'poste_daf occupé par finance.daf';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM politique_appro pa JOIN affectation a ON a.id_poste = pa.valeur::int AND a.date_fin IS NULL
+                   JOIN "user" u ON u.id_employe = a.id_employe AND u.login = 'dg' WHERE pa.cle = 'poste_dg') THEN
+        manque := manque || 'poste_dg occupé par dg';
+    END IF;
+    -- Étape 3 : 12 claviers disponibles ; étape 4 : matière première à 0 (état initial, avant la démo)
+    IF NOT v_demo THEN
+    SELECT COALESCE(SUM(s.quantite - s.qte_reservee), 0) INTO v_n FROM stock_solde s
+    JOIN article a ON a.id = s.id_article JOIN emplacement e ON e.id = s.id_emplacement
+    WHERE a.sku = 'FOU-CLAV-001' AND e.type = 'DISPONIBLE';
+    IF v_n <> 12 THEN manque := manque || ('stock clavier = 12 (trouvé ' || v_n || ')'); END IF;
+    SELECT COALESCE(SUM(s.quantite), 0) INTO v_n FROM stock_solde s JOIN article a ON a.id = s.id_article
+    WHERE a.sku = 'MP-COMP-001';
+    IF v_n <> 0 THEN manque := manque || ('stock MP-COMP-001 = 0 (trouvé ' || v_n || ')'); END IF;
+    END IF;
+    -- Étape 5 : trois fournisseurs actifs avec leur tarif
+    SELECT count(DISTINCT t.id) INTO v_n FROM tiers t JOIN tarif_fournisseur f ON f.id_tiers = t.id
+    JOIN article a ON a.id = f.id_article AND a.sku = 'MP-COMP-001'
+    WHERE t.code IN ('FRS-A', 'FRS-B', 'FRS-C') AND t.statut = 'ACTIF';
+    IF v_n < 3 THEN manque := manque || ('3 fournisseurs actifs tarifés (trouvé ' || v_n || ')'); END IF;
+    -- Étape 6 : disponible Production = 1 800 000 Ar sur chaque exercice (état initial, avant la démo)
+    IF NOT v_demo THEN
+    FOR v_n IN SELECT b.montant - COALESCE((SELECT SUM(bc.montant_engage_ht) FROM bon_commande bc
+                                             WHERE bc.id_unite_imputation = b.id_unite_orga AND bc.exercice = b.exercice
+                                               AND bc.nature_budget = 'APPROVISIONNEMENT' AND bc.etat NOT IN ('BROUILLON', 'ANNULE')), 0)
+               FROM budget_unite b JOIN unite_orga u ON u.id = b.id_unite_orga
+               WHERE u.code = 'DEP-PROD' AND b.nature = 'APPROVISIONNEMENT' AND b.statut = 'VALIDE' AND b.exercice IN (2026, 2027)
+    LOOP
+        IF v_n <> 1800000 THEN manque := manque || ('disponible DEP-PROD = 1 800 000 (trouvé ' || v_n || ')'); END IF;
+    END LOOP;
+    END IF;
+    -- Étapes 9 et 10 : dépôt central avec emplacements DISPONIBLE et QUARANTAINE actifs
+    IF (SELECT count(DISTINCT e.type) FROM emplacement e JOIN depot d ON d.id = e.id_depot
+        WHERE d.code = 'DEP-CENTRAL' AND e.actif AND e.type IN ('DISPONIBLE', 'QUARANTAINE')) < 2 THEN
+        manque := manque || 'DEP-CENTRAL avec DISPONIBLE et QUARANTAINE';
+    END IF;
+    -- Avant la démo, les compteurs officiels sont libres : elle produit DA-2026-0001, CF-2026-0001 et BC-2026-0001
+    IF NOT v_demo AND EXISTS (SELECT 1 FROM compteur_reference
+                              WHERE annee = 2026 AND prefixe IN ('DA', 'CF', 'BC') AND dernier_numero > 0) THEN
+        manque := manque || 'compteurs DA/CF/BC 2026 non consommés';
+    END IF;
+
+    IF array_length(manque, 1) > 0 THEN
+        RAISE EXCEPTION 'appro-seed : prérequis du scénario manquants : %', array_to_string(manque, ' ; ');
+    END IF;
+    RAISE NOTICE 'appro-seed : les prérequis des 16 étapes du scénario sont en place.';
 END $$;
 
 COMMIT;
