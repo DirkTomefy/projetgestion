@@ -130,6 +130,37 @@ class AccueilCompteursApproTest {
 
     // ------------------------------------------------------------------ utilitaires
 
+    @Test
+    void validationsListeesSurLAccueilAvecLeMemePerimetreQueLesCompteurs() {
+        DemandeAchatFicheDto da = creerEtSoumettre(su("manager.dev"));
+        assertTrue(aValider("dsi", "DA").contains("/appro/demandes/" + da.id()), "le N+1 voit la DA");
+        assertFalse(aValider("manager.dev", "DA").contains("/appro/demandes/" + da.id()), "RG-DRT-A02 n°1");
+
+        jdbc.update("UPDATE bon_commande SET etat = 'BROUILLON', montant_engage_ht = 0 WHERE reference = 'BC-REPRISE-2026'");
+        int idBc = jdbc.queryForObject("SELECT id FROM bon_commande WHERE reference = 'BC-REPRISE-2026'", Integer.class);
+        assertTrue(aValider("resp.appro", "BC").contains("/appro/commandes/" + idBc));
+        assertTrue(aValider("acheteur", "BC").isEmpty(), "seul le ResponsableAppro valide les BC");
+        jdbc.update("UPDATE bon_commande SET id_acheteur = ? WHERE id = ?", userRepo.findByLogin("resp.appro").orElseThrow().getId(), idBc);
+        assertFalse(aValider("resp.appro", "BC").contains("/appro/commandes/" + idBc), "RG-DRT-A02 n°4");
+
+        int idCf = jdbc.queryForObject("SELECT id FROM consultation WHERE reference = 'CF-REPRISE-2026'", Integer.class);
+        jdbc.update("UPDATE consultation SET etat = 'EN_ATTENTE_FINANCE' WHERE id = ?", idCf);
+        assertTrue(aValider("finance.daf", "AVIS_FINANCE").contains("/appro/consultations/" + idCf));
+        assertTrue(aValider("comptable", "AVIS_FINANCE").isEmpty(), "poste_daf seulement");
+        jdbc.update("UPDATE consultation SET etat = 'EN_ATTENTE_DG' WHERE id = ?", idCf);
+        assertTrue(aValider("dg", "ARBITRAGE_DG").contains("/appro/consultations/" + idCf));
+        assertTrue(aValider("resp.appro", "ARBITRAGE_DG").isEmpty());
+
+        // Même nombre d'objets que le compteur (dans la limite par type)
+        for (String login : List.of("dsi", "resp.appro", "dg", "finance.daf")) {
+            assertEquals(Math.min(nombre(login, "DA_A_VALIDER"), ApproAccueilService.MAX_PAR_TYPE), aValider(login, "DA").size(), login);
+        }
+    }
+
+    private List<String> aValider(String login, String type) {
+        return service.validations(su(login)).stream().filter(v -> type.equals(v.type())).map(ApproAccueilService.ValidationDto::lien).toList();
+    }
+
     private DemandeAchatFicheDto creerEtSoumettre(SessionUser demandeur) {
         DemandeAchatRequest req = new DemandeAchatRequest("HORS_MATIERE_PREMIERE", UNITE_DEV, null, LocalDate.now().plusDays(10),
                 "Besoin test compteurs",

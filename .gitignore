@@ -34,3 +34,6 @@ build/
 
 ## Application properties ##
 src/main/resources/application.properties
+
+#Fiche de test de tomefy
+tomefy/fiche-test/

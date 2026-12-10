@@ -1,6 +1,9 @@
 package s5.itu.projetgestion.service.approvisionnement.socle;
 
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -23,6 +26,22 @@ public class ApproAccueilService {
 
     /** Un travail en attente : nombre, libellé, écran de destination et pictogramme. */
     public record CompteurDto(String cle, long nombre, String texte, String lien, String icone) {}
+
+    /** Un objet précis que l'utilisateur peut valider : il ouvre sa fiche, où la validation se fait. */
+    public record ValidationDto(String type, String libelleType, Integer id, String reference, String detail,
+                                BigDecimal montant, LocalDateTime depuis, String lien) {}
+
+    /** Nombre maximal d'objets listés par type dans le panneau « Validations » de l'accueil. */
+    public static final int MAX_PAR_TYPE = 5;
+
+    // Conditions partagées entre les compteurs et la liste des validations (elles ne doivent jamais diverger)
+    /** RG-DRT-A02 n°4 : on ne valide pas un BC dont on est l'acheteur. Paramètre : utilisateur. */
+    private static final String BC_A_VALIDER = "b.etat = 'BROUILLON' AND b.id_acheteur <> ?";
+    /** RG-INV : sous le seuil, jamais par le créateur ni un auteur du comptage. Paramètres : utilisateur ×2. */
+    private static final String INV_RAPPROCHE_A_VALIDER = """
+            i.etat = 'RAPPROCHE' AND i.id_user_createur <> ?
+            AND NOT EXISTS (SELECT 1 FROM histo_etat h WHERE h.type_entite = 'INVENTAIRE' AND h.id_entite = i.id
+                            AND h.id_user = ? AND h.commentaire = 'Saisie de comptage')""";
 
     private final JdbcTemplate jdbc;
     private final DemandeAchatService demandeService;
@@ -56,8 +75,7 @@ public class ApproAccueilService {
         }
         if (Acces.aRole(su, Acces.RESPONSABLE_APPRO)) {
             // RG-DRT-A02 n°4 : on ne valide pas un BC dont on est l'acheteur
-            ajouter(l, "BC_A_VALIDER", compter(
-                            "SELECT count(*) FROM bon_commande WHERE etat = 'BROUILLON' AND id_acheteur <> ?", moi),
+            ajouter(l, "BC_A_VALIDER", compter("SELECT count(*) FROM bon_commande b WHERE " + BC_A_VALIDER, moi),
                     "bon(s) de commande à valider", "/appro/commandes", "truck");
         }
         if (Acces.aRole(su, Acces.ACHETEUR, Acces.RESPONSABLE_APPRO)) {
@@ -88,11 +106,80 @@ public class ApproAccueilService {
                             "SELECT count(*) FROM facture_fournisseur WHERE etat IN ('VALIDEE_A_PAYER', 'PARTIELLEMENT_PAYEE')"),
                     "facture(s) fournisseur à payer", "/appro/commandes", "wallet");
         }
-        if (Acces.aRole(su, Acces.RESPONSABLE_APPRO, Acces.DG)) {
-            ajouter(l, "INVENTAIRES_A_VALIDER", compter("SELECT count(*) FROM inventaire WHERE etat = 'EN_VALIDATION'"),
-                    "inventaire(s) à valider", "/appro/stocks", "list");
+        // Inventaires : sous le seuil, ResponsableAppro, Finance ou DG hors auteurs du comptage ; au-delà, poste_dg seul (RG-INV)
+        if (Acces.aRole(su, Acces.RESPONSABLE_APPRO, Acces.FINANCE) || occupe(su, "poste_dg", "APPROVISIONNEMENT")) {
+            ajouter(l, "INVENTAIRES_A_VALIDER", compter("SELECT count(*) FROM inventaire i WHERE " + INV_RAPPROCHE_A_VALIDER, moi, moi),
+                    "inventaire(s) rapproché(s) à valider", "/appro/inventaires?etat=RAPPROCHE", "clipboard");
+        }
+        if (occupe(su, "poste_dg", "APPROVISIONNEMENT")) {
+            ajouter(l, "INVENTAIRES_A_VALIDER_DG", compter("SELECT count(*) FROM inventaire WHERE etat = 'EN_VALIDATION'"),
+                    "inventaire(s) au-delà du seuil attendent votre validation", "/appro/inventaires?etat=EN_VALIDATION", "clipboard");
         }
         return l;
+    }
+
+    /**
+     * Objets que l'utilisateur peut valider, les plus anciens d'abord (GET /api/appro/accueil/validations) :
+     * DA (N+1), BC (ResponsableAppro hors acheteur), inventaires (sous le seuil : ResponsableAppro / Finance / DG hors
+     * auteurs du comptage ; au-delà : poste_dg), avis Finance (poste_daf) et arbitrages (poste_dg).
+     * Même périmètre que les compteurs ; au plus {@link #MAX_PAR_TYPE} objets par type.
+     */
+    @Transactional(readOnly = true)
+    public List<ValidationDto> validations(SessionUser su) {
+        List<ValidationDto> l = new ArrayList<>();
+        Integer moi = su.getId();
+        boolean dg = occupe(su, "poste_dg", "APPROVISIONNEMENT");
+
+        demandeService.lister(su, "a-valider", null, null, 0, MAX_PAR_TYPE).content().forEach(d -> l.add(new ValidationDto(
+                "DA", "Demande d'achat", d.id(), d.reference(),
+                d.demandeur() + " · " + d.uniteImputation() + " · " + d.nbLignes() + " ligne(s)",
+                d.montantIndicatifTotal(), d.dateCreation(), "/appro/demandes/" + d.id())));
+
+        if (Acces.aRole(su, Acces.RESPONSABLE_APPRO)) {
+            l.addAll(lister("BC", "Bon de commande", """
+                    SELECT b.id, b.reference, t.raison_sociale AS detail, b.montant_ttc AS montant,
+                           b.date_creation AS depuis
+                    FROM bon_commande b JOIN tiers t ON t.id = b.id_tiers
+                    WHERE""" + " " + BC_A_VALIDER + " ORDER BY b.date_creation, b.id LIMIT " + MAX_PAR_TYPE,
+                    "/appro/commandes/", moi));
+        }
+        if (dg || Acces.aRole(su, Acces.RESPONSABLE_APPRO, Acces.FINANCE)) {
+            l.addAll(lister("INVENTAIRE", "Inventaire", INVENTAIRE_SELECT + INV_RAPPROCHE_A_VALIDER
+                    + " ORDER BY i.id LIMIT " + MAX_PAR_TYPE, "/appro/inventaires/", moi, moi));
+        }
+        if (dg) {
+            l.addAll(lister("INVENTAIRE_DG", "Inventaire (au-delà du seuil)", INVENTAIRE_SELECT
+                    + "i.etat = 'EN_VALIDATION' ORDER BY i.id LIMIT " + MAX_PAR_TYPE, "/appro/inventaires/"));
+            l.addAll(lister("ARBITRAGE_DG", "Arbitrage de consultation", CONSULTATION_SELECT
+                    + "c.etat = 'EN_ATTENTE_DG' ORDER BY c.date_creation, c.id LIMIT " + MAX_PAR_TYPE, "/appro/consultations/"));
+        }
+        if (occupe(su, "poste_daf", "FINANCE")) {
+            l.addAll(lister("AVIS_FINANCE", "Avis Finance sur consultation", CONSULTATION_SELECT
+                    + "c.etat = 'EN_ATTENTE_FINANCE' ORDER BY c.date_creation, c.id LIMIT " + MAX_PAR_TYPE, "/appro/consultations/"));
+        }
+        l.sort(Comparator.comparing(ValidationDto::depuis, Comparator.nullsLast(Comparator.naturalOrder())));
+        return l;
+    }
+
+    private static final String INVENTAIRE_SELECT = """
+            SELECT i.id, i.reference, d.code || ' — ' || d.libelle || ' (écart absolu)' AS detail,
+                   i.ecart_valeur_absolu AS montant,
+                   COALESCE((SELECT max(h.date_action) FROM histo_etat h
+                             WHERE h.type_entite = 'INVENTAIRE' AND h.id_entite = i.id), i.date_inventaire::timestamp) AS depuis
+            FROM inventaire i JOIN depot d ON d.id = i.id_depot
+            WHERE
+            """;
+
+    private static final String CONSULTATION_SELECT = """
+            SELECT c.id, c.reference, c.objet AS detail, NULL::numeric AS montant, c.date_creation AS depuis
+            FROM consultation c
+            WHERE
+            """;
+
+    private List<ValidationDto> lister(String type, String libelleType, String sql, String prefixeLien, Object... args) {
+        return jdbc.query(sql, (rs, n) -> new ValidationDto(type, libelleType, rs.getInt("id"), rs.getString("reference"),
+                rs.getString("detail"), rs.getBigDecimal("montant"), rs.getObject("depuis", LocalDateTime.class),
+                prefixeLien + rs.getInt("id")), args);
     }
 
     /** Titulaire actif ou délégué en cours du poste désigné par la politique (RG-DRT-A03). */

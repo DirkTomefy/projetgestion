@@ -23,4 +23,10 @@ public class ApproAccueilController {
     public List<ApproAccueilService.CompteurDto> compteurs(HttpSession session) {
         return service.compteurs(Acces.connecte(session));
     }
+
+    /** Objets que l'utilisateur peut valider (DA, BC, inventaires, avis Finance, arbitrages), les plus anciens d'abord. */
+    @GetMapping("/api/appro/accueil/validations")
+    public List<ApproAccueilService.ValidationDto> validations(HttpSession session) {
+        return service.validations(Acces.connecte(session));
+    }
 }

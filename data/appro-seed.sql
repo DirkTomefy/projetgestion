@@ -361,8 +361,9 @@ DO $$
 DECLARE
     manque text[] := ARRAY[]::text[];
     v_n    numeric;
-    -- Une DA hors reprise existe : la démo a commencé, l'état initial (stock, disponible, compteurs) a changé normalement
-    v_demo boolean := EXISTS (SELECT 1 FROM demande_achat WHERE reference NOT LIKE '%-REPRISE-%');
+    -- Une DA hors reprise ou un inventaire existe : la démo a commencé, l'état initial (stock, disponible, compteurs) a changé normalement
+    v_demo boolean := EXISTS (SELECT 1 FROM demande_achat WHERE reference NOT LIKE '%-REPRISE-%')
+                      OR EXISTS (SELECT 1 FROM inventaire);
 BEGIN
     -- Comptes actifs avec leur rôle (étapes 1 à 16)
     SELECT array_agg(x.login || ' (' || x.role || ')') INTO STRICT manque
