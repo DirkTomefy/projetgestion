@@ -19,6 +19,7 @@ public record FormulaireDaOptionsDto(
             Integer id,
             String sku,
             String libelle,
+            String typeArticle,
             String categorie,
             Integer idUniteBase,
             String uniteBaseCode,

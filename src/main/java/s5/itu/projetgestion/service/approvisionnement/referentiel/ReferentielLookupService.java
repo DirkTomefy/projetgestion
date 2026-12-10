@@ -65,7 +65,7 @@ public class ReferentielLookupService implements ReferentielLookupPort {
         return new ArticleInfoDto(
                 a.getId(), a.getSku(), a.getLibelle(), a.getCategorie(),
                 a.getIdUniteBase(), a.getTauxTva(), a.getValorisation(),
-                a.getTracabilite(), a.isEstStockable(), a.isActif()
+                a.getTracabilite(), a.isEstStockable(), a.isActif(), a.getTypeArticle()
         );
     }
 

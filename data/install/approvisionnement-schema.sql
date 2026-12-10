@@ -135,6 +135,7 @@ CREATE TABLE article (
     libelle VARCHAR(200) NOT NULL,
     description text,
     id_famille integer NOT NULL REFERENCES famille_article(id),
+    type_article VARCHAR(20) NOT NULL,
     categorie VARCHAR(30) NOT NULL,
     id_unite_base integer NOT NULL REFERENCES unite_mesure(id),
     taux_tva numeric(5,2) DEFAULT 20.00 NOT NULL,
@@ -150,8 +151,38 @@ CREATE TABLE article (
     CONSTRAINT ck_article_tva CHECK (taux_tva >= 0 AND taux_tva <= 100),
     CONSTRAINT ck_article_valo CHECK (valorisation IN ('CUMP', 'FIFO')),
     CONSTRAINT ck_article_tracabilite CHECK (tracabilite IN ('AUCUN', 'LOT', 'SERIE')),
-    CONSTRAINT ck_article_service_non_stockable CHECK (categorie <> 'SERVICE' OR est_stockable = false)
+    CONSTRAINT ck_article_service_non_stockable CHECK (categorie <> 'SERVICE' OR est_stockable = false),
+    CONSTRAINT ck_article_type CHECK (type_article IN ('PRODUIT', 'SERVICE', 'IMMOBILISATION')),
+    -- La catégorie décrit l'usage d'un produit ; elle est figée par le type pour un service ou une immobilisation
+    CONSTRAINT ck_article_type_categorie CHECK (
+        (type_article = 'PRODUIT' AND categorie IN ('MATIERE_PREMIERE', 'MARCHANDISE_REVENTE', 'FOURNITURE', 'EQUIPEMENT'))
+        OR (type_article = 'SERVICE' AND categorie = 'SERVICE' AND est_stockable = false AND tracabilite = 'AUCUN')
+        OR (type_article = 'IMMOBILISATION' AND categorie = 'IMMOBILISATION')
+    )
 );
+
+CREATE INDEX idx_article_type ON article (type_article);
+
+-- Compatibilité : un INSERT sans type, ou un UPDATE qui change la catégorie sans toucher au type,
+-- déduit le type de la catégorie (seed, scripts, anciens tests)
+CREATE OR REPLACE FUNCTION article_type_par_defaut() RETURNS trigger AS $$
+BEGIN
+    IF NEW.type_article IS NULL
+       OR (TG_OP = 'UPDATE' AND NEW.type_article IS NOT DISTINCT FROM OLD.type_article
+           AND NEW.categorie IS DISTINCT FROM OLD.categorie) THEN
+        NEW.type_article := CASE NEW.categorie
+            WHEN 'SERVICE' THEN 'SERVICE'
+            WHEN 'IMMOBILISATION' THEN 'IMMOBILISATION'
+            ELSE 'PRODUIT' END;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_article_type ON article;
+CREATE TRIGGER trg_article_type BEFORE INSERT OR UPDATE OF categorie ON article
+    FOR EACH ROW EXECUTE FUNCTION article_type_par_defaut();
+
 
 CREATE TABLE article_conversion (
     id SERIAL PRIMARY KEY,

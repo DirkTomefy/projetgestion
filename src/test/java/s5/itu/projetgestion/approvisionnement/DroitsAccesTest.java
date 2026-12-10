@@ -105,7 +105,8 @@ class DroitsAccesTest {
     void referentiels() throws Exception {
         assertEquals(403, appel(get("/api/appro/referentiels/articles"), "Employe").getStatus());
         assertEquals(200, appel(get("/api/appro/referentiels/articles"), "Acheteur").getStatus());
-        assertEquals(403, appel(get("/api/appro/referentiels/articles"), "Finance").getStatus(), "Articles : service Appro");
+        assertEquals(200, appel(get("/api/appro/referentiels/articles"), "Finance").getStatus(), "Catalogue : consultation Finance");
+        assertEquals(403, appel(json(post("/api/appro/referentiels/articles")), "Finance").getStatus(), "Catalogue : lecture seule pour la Finance");
         assertEquals(403, appel(get("/api/appro/referentiels/depots"), "Employe").getStatus());
         assertEquals(200, appel(get("/api/appro/referentiels/depots"), "Acheteur").getStatus());
         assertEquals(200, appel(get("/api/appro/referentiels/depots"), "Finance").getStatus());

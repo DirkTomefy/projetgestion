@@ -42,6 +42,13 @@ public class ArticleReferentielService {
             "MATIERE_PREMIERE", "MARCHANDISE_REVENTE", "FOURNITURE",
             "EQUIPEMENT", "IMMOBILISATION", "SERVICE"
     );
+    public static final String TYPE_PRODUIT = "PRODUIT";
+    public static final String TYPE_SERVICE = "SERVICE";
+    public static final String TYPE_IMMOBILISATION = "IMMOBILISATION";
+    public static final Set<String> TYPES = Set.of(TYPE_PRODUIT, TYPE_SERVICE, TYPE_IMMOBILISATION);
+    /** Catégories d'usage d'un produit ; un service ou une immobilisation a une catégorie égale à son type. */
+    public static final Set<String> CATEGORIES_PRODUIT = Set.of(
+            "MATIERE_PREMIERE", "MARCHANDISE_REVENTE", "FOURNITURE", "EQUIPEMENT");
     public static final Set<String> VALORISATIONS = Set.of("CUMP", "FIFO");
     public static final Set<String> TRACABILITES = Set.of("AUCUN", "LOT", "SERIE");
 
@@ -86,8 +93,17 @@ public class ArticleReferentielService {
             String valorisation,
             String tracabilite,
             Boolean estStockable,
-            Boolean actif
-    ) {}
+            Boolean actif,
+            String typeArticle
+    ) {
+        /** Sans type : il est déduit de la catégorie (compatibilité). */
+        public ArticleRequest(String sku, String libelle, String description, Integer idFamille, String categorie,
+                              Integer idUniteBase, BigDecimal tauxTva, String valorisation, String tracabilite,
+                              Boolean estStockable, Boolean actif) {
+            this(sku, libelle, description, idFamille, categorie, idUniteBase, tauxTva, valorisation, tracabilite,
+                    estStockable, actif, null);
+        }
+    }
 
     public record ArticleDto(
             Integer id,
@@ -97,6 +113,7 @@ public class ArticleReferentielService {
             Integer idFamille,
             String familleCode,
             String familleLibelle,
+            String typeArticle,
             String categorie,
             Integer idUniteBase,
             String uniteBaseCode,
@@ -229,7 +246,7 @@ public class ArticleReferentielService {
     // --- Articles ---
 
     @Transactional(readOnly = true)
-    public PageResult<ArticleDto> rechercherArticles(String q, String categorie, Integer idFamille,
+    public PageResult<ArticleDto> rechercherArticles(String q, String typeArticle, String categorie, Integer idFamille,
                                                      Boolean actif, int page, int taille) {
         int pageIndex = Math.max(0, page);
         int pageSize = Math.min(Math.max(1, taille), 100);
@@ -242,6 +259,9 @@ public class ArticleReferentielService {
                         cb.like(cb.lower(root.get("sku")), pattern),
                         cb.like(cb.lower(root.get("libelle")), pattern)
                 ));
+            }
+            if (typeArticle != null && !typeArticle.isBlank()) {
+                preds.add(cb.equal(root.get("typeArticle"), typeArticle.trim().toUpperCase(Locale.ROOT)));
             }
             if (categorie != null && !categorie.isBlank()) {
                 preds.add(cb.equal(root.get("categorie"), categorie.trim().toUpperCase(Locale.ROOT)));
@@ -286,7 +306,9 @@ public class ArticleReferentielService {
         }
         FamilleArticle famille = exigerFamille(req.idFamille());
         UniteMesure uniteBase = exigerUnite(req.idUniteBase());
-        String categorie = validerEnum(req.categorie(), CATEGORIES, "Catégorie article");
+        String[] typeEtCategorie = resoudreTypeEtCategorie(req.typeArticle(), req.categorie());
+        String type = typeEtCategorie[0];
+        String categorie = typeEtCategorie[1];
         String valorisation = validerEnum(
                 req.valorisation() == null || req.valorisation().isBlank() ? "CUMP" : req.valorisation(),
                 VALORISATIONS, "Valorisation");
@@ -295,12 +317,14 @@ public class ArticleReferentielService {
                 TRACABILITES, "Traçabilité");
         BigDecimal tva = validerTva(req.tauxTva());
         boolean estStockable = validerStockable(categorie, req.estStockable());
+        validerTracabiliteService(type, tracabilite);
 
         Article a = new Article();
         a.setSku(sku);
         a.setLibelle(libelle);
         a.setDescription(trimNullable(req.description()));
         a.setIdFamille(famille.getId());
+        a.setTypeArticle(type);
         a.setCategorie(categorie);
         a.setIdUniteBase(uniteBase.getId());
         a.setTauxTva(tva);
@@ -325,7 +349,9 @@ public class ArticleReferentielService {
         }
         FamilleArticle famille = exigerFamille(req.idFamille());
         UniteMesure uniteBase = exigerUnite(req.idUniteBase());
-        String categorie = validerEnum(req.categorie(), CATEGORIES, "Catégorie article");
+        String[] typeEtCategorie = resoudreTypeEtCategorie(req.typeArticle(), req.categorie());
+        String type = typeEtCategorie[0];
+        String categorie = typeEtCategorie[1];
         String valorisation = validerEnum(
                 req.valorisation() == null || req.valorisation().isBlank() ? a.getValorisation() : req.valorisation(),
                 VALORISATIONS, "Valorisation");
@@ -334,10 +360,15 @@ public class ArticleReferentielService {
                 TRACABILITES, "Traçabilité");
         BigDecimal tva = validerTva(req.tauxTva() != null ? req.tauxTva() : a.getTauxTva());
         boolean estStockable = validerStockable(categorie, req.estStockable());
+        validerTracabiliteService(type, tracabilite);
 
         // RG-REF-A02 : blocage du changement d'idUniteBase / valorisation / tracabilite si l'article est référencé
         boolean utilise = articleRepo.estUtilise(id);
         if (utilise) {
+            if (!Objects.equals(a.getTypeArticle(), type)) {
+                throw new IllegalStateException(
+                        "Impossible de changer le type (produit, service, immobilisation) : l'article est déjà utilisé dans des transactions.");
+            }
             // RG-CON-10 : la catégorie pilote l'arbitrage DG et la nature budgétaire → figée une fois l'article utilisé
             if (!Objects.equals(a.getCategorie(), categorie)) {
                 throw new IllegalStateException(
@@ -369,6 +400,7 @@ public class ArticleReferentielService {
         a.setLibelle(libelle);
         a.setDescription(trimNullable(req.description()));
         a.setIdFamille(famille.getId());
+        a.setTypeArticle(type);
         a.setCategorie(categorie);
         a.setIdUniteBase(uniteBase.getId());
         a.setTauxTva(tva);
@@ -464,6 +496,39 @@ public class ArticleReferentielService {
                 .orElseThrow(() -> new IllegalArgumentException("Unité de mesure introuvable : " + idUnite));
     }
 
+    /**
+     * Type et catégorie cohérents : un produit a une catégorie d'usage ; un service ou une immobilisation a une
+     * catégorie égale à son type (catégorie facultative dans la requête). Sans type, il est déduit de la catégorie.
+     */
+    private String[] resoudreTypeEtCategorie(String typeDemande, String categorieDemandee) {
+        String categorie = categorieDemandee == null || categorieDemandee.isBlank() ? null
+                : validerEnum(categorieDemandee, CATEGORIES, "Catégorie article");
+        String type;
+        if (typeDemande == null || typeDemande.isBlank()) {
+            if (categorie == null) throw new IllegalArgumentException("Le type ou la catégorie de l'article est obligatoire.");
+            type = TYPES.contains(categorie) ? categorie : TYPE_PRODUIT;
+        } else {
+            type = validerEnum(typeDemande, TYPES, "Type d'article");
+        }
+        if (TYPE_PRODUIT.equals(type)) {
+            if (categorie == null || !CATEGORIES_PRODUIT.contains(categorie)) {
+                throw new IllegalArgumentException("La catégorie d'un produit est obligatoire : matière première, "
+                        + "marchandise de revente, fourniture ou équipement.");
+            }
+            return new String[]{type, categorie};
+        }
+        if (categorie != null && !categorie.equals(type)) {
+            throw new IllegalArgumentException("Catégorie " + categorie + " incompatible avec le type " + type + ".");
+        }
+        return new String[]{type, type};
+    }
+
+    private static void validerTracabiliteService(String type, String tracabilite) {
+        if (TYPE_SERVICE.equals(type) && !"AUCUN".equals(tracabilite)) {
+            throw new IllegalArgumentException("Un service n'a ni lot ni numéro de série.");
+        }
+    }
+
     private boolean validerStockable(String categorie, Boolean estStockable) {
         if ("SERVICE".equals(categorie)) {
             if (Boolean.TRUE.equals(estStockable)) {
@@ -511,7 +576,7 @@ public class ArticleReferentielService {
         return new ArticleDto(
                 a.getId(), a.getSku(), a.getLibelle(), a.getDescription(),
                 a.getIdFamille(), f != null ? f.getCode() : null, f != null ? f.getLibelle() : null,
-                a.getCategorie(),
+                a.getTypeArticle(), a.getCategorie(),
                 a.getIdUniteBase(), u != null ? u.getCode() : null, u != null ? u.getLibelle() : null,
                 a.getTauxTva(), a.getValorisation(), a.getTracabilite(),
                 a.isEstStockable(), a.isActif(), utilise, a.getDateCreation()
