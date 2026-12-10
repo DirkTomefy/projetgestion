@@ -225,8 +225,7 @@ public class CommandeWorkflowService {
                 && (ra || (BonCommande.ETAT_BROUILLON.equals(etat) && Objects.equals(bc.getIdAcheteur(), su.getId())))
                 && blocageAnnulation(bc.getId()) == null;
         boolean peutCloturer = ra && (BonCommande.ETAT_PARTIELLEMENT_RECU.equals(etat) || BonCommande.ETAT_RECU.equals(etat));
-        boolean peutReceptionner = Set.of(BonCommande.ETAT_VALIDE, BonCommande.ETAT_ENVOYE,
-                        BonCommande.ETAT_PARTIELLEMENT_RECU).contains(etat)
+        boolean peutReceptionner = Set.of(BonCommande.ETAT_ENVOYE, BonCommande.ETAT_PARTIELLEMENT_RECU).contains(etat)
                 && Acces.aRole(su, Acces.MAGASINIER, Acces.RESPONSABLE_APPRO);
         return new ActionsBcDto(peutValider, peutEnvoyer, peutAnnuler, peutCloturer, peutReceptionner, parDg, motif);
     }

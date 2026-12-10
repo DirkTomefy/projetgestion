@@ -62,7 +62,8 @@ public class ReceptionService {
     public static final String CLE_PLAFOND_SURPLUS = "plafond_surplus_reception_pct";
     private static final BigDecimal PLAFOND_SURPLUS_DEFAUT = new BigDecimal("10");
     private static final BigDecimal CENT = new BigDecimal("100");
-    private static final Set<String> ETATS_BC_RECEVABLES = Set.of("VALIDE", "ENVOYE", "PARTIELLEMENT_RECU");
+    /** Un BC n'est livrable qu'une fois envoyé au fournisseur : pas de réception sur un BC seulement VALIDE. */
+    private static final Set<String> ETATS_BC_RECEVABLES = Set.of("ENVOYE", "PARTIELLEMENT_RECU");
     private static final Set<String> ETATS_RECEPTION_OUVERTS = Set.of(Reception.ETAT_BROUILLON, Reception.ETAT_CONTROLE_QUALITE);
 
     public static final String[] ROLES_SAISIE = {Acces.MAGASINIER, Acces.RESPONSABLE_APPRO};

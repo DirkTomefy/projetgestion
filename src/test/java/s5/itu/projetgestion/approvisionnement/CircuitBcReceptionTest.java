@@ -134,6 +134,24 @@ class CircuitBcReceptionTest {
         assertEquals(dg.getId(), jdbc.queryForObject("SELECT id_valideur FROM bon_commande WHERE id = ?", Integer.class, idBc));
     }
 
+    // ------------------------------------------------------------------ Réception avant envoi
+
+    @Test
+    void pasDeReceptionTantQueLeBcNEstPasEnvoye() {
+        int idBc = bcBrouillon(10);
+        int idLigneBc = ligneBc(idBc);
+        assertThrows(IllegalStateException.class, () -> reception(idBc, idLigneBc, 10, 10, 10, 0, false, null), "BROUILLON");
+
+        bcWorkflow.valider(idBc, resp);
+        assertEquals("VALIDE", etatBc(idBc));
+        assertFalse(bcWorkflow.actions(idBc, magasinier).peutReceptionner(), "BC validé mais pas envoyé");
+        assertThrows(IllegalStateException.class, () -> reception(idBc, idLigneBc, 10, 10, 10, 0, false, null), "VALIDE");
+
+        bcWorkflow.envoyer(idBc, acheteur);
+        assertTrue(bcWorkflow.actions(idBc, magasinier).peutReceptionner());
+        assertEquals("BROUILLON", reception(idBc, idLigneBc, 10, 10, 10, 0, false, null).entete().etat());
+    }
+
     // ------------------------------------------------------------------ Réception 60 / 55 / 5
 
     @Test
