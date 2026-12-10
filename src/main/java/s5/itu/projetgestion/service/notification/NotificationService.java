@@ -145,6 +145,27 @@ public class NotificationService {
         return notifier(ids, type, message, lien);
     }
 
+    /**
+     * Comme notifierModule pour des destinataires donnés, sans doublon depuis {@code depuis} : un utilisateur déjà notifié
+     * pour ce type et ce lien depuis cette date ne l'est pas à nouveau (tâches quotidiennes rejouées au démarrage).
+     */
+    public int notifierModuleDepuis(Iterable<Integer> idsUtilisateurs, String module, String type, String message,
+                                    String lien, java.time.LocalDateTime depuis) {
+        Set<Integer> ids = new LinkedHashSet<>();
+        for (Integer id : idsUtilisateurs) {
+            if (!notificationRepo.existsByUtilisateur_IdAndTypeAndLienAndDateCreationGreaterThanEqual(id, type, lien, depuis)) {
+                ids.add(id);
+            }
+        }
+        ids.forEach(id -> notifierModule(id, module, type, message, lien));
+        return ids.size();
+    }
+
+    public int notifierRoleModuleDepuis(String role, String module, String type, String message, String lien,
+                                        java.time.LocalDateTime depuis) {
+        return notifierModuleDepuis(notificationRepo.findIdsUtilisateursParRole(role), module, type, message, lien, depuis);
+    }
+
     // ------------------------------------------------------------------ lecture (cloche)
 
     @Transactional(readOnly = true)

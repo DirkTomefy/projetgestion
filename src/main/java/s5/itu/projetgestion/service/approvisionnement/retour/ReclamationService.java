@@ -36,13 +36,16 @@ public class ReclamationService {
     private final JdbcTemplate jdbc;
     private final CompteurReferenceService compteur;
     private final HistoEtatService histoEtat;
+    private final NoteQualiteService noteQualite;
 
     public ReclamationService(ReclamationFournisseurRepository repo, JdbcTemplate jdbc,
-                              CompteurReferenceService compteur, HistoEtatService histoEtat) {
+                              CompteurReferenceService compteur, HistoEtatService histoEtat,
+                              NoteQualiteService noteQualite) {
         this.repo = repo;
         this.jdbc = jdbc;
         this.compteur = compteur;
         this.histoEtat = histoEtat;
+        this.noteQualite = noteQualite;
     }
 
     public record ReclamationRequest(Integer idReception, Integer idReceptionLigne, String type, String description) {}
@@ -90,6 +93,7 @@ public class ReclamationService {
         r.setIdUser(su.getId());
         r = repo.saveAndFlush(r);
         histoEtat.tracer(TYPE_ENTITE, r.getId(), null, r.getStatut(), su.getId(), null, type);
+        noteQualite.recalculer(r.getIdTiers()); // RG-RET-05
         return lire(r.getId());
     }
 

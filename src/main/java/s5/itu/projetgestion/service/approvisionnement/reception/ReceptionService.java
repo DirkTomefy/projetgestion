@@ -32,6 +32,7 @@ import s5.itu.projetgestion.service.approvisionnement.port.PolitiqueApproService
 import s5.itu.projetgestion.service.approvisionnement.port.ReferentielLookupPort;
 import s5.itu.projetgestion.service.approvisionnement.port.ReferentielLookupPort.ArticleInfoDto;
 import s5.itu.projetgestion.service.approvisionnement.port.StockService;
+import s5.itu.projetgestion.service.approvisionnement.retour.NoteQualiteService;
 
 /**
  * Bloc A3 — P4 : réceptions fournisseur (RG-REC-01..09).
@@ -70,11 +71,12 @@ public class ReceptionService {
     private final PolitiqueApproService politique;
     private final HistoEtatService histoEtat;
     private final ObjectProvider<ImmobilisationPort> immobilisation;
+    private final NoteQualiteService noteQualite;
 
     public ReceptionService(ReceptionRepository receptionRepo, ReceptionLigneRepository ligneRepo, JdbcTemplate jdbc,
                             StockService stock, ReferentielLookupPort referentiel, CompteurReferenceService compteur,
                             PolitiqueApproService politique, HistoEtatService histoEtat,
-                            ObjectProvider<ImmobilisationPort> immobilisation) {
+                            ObjectProvider<ImmobilisationPort> immobilisation, NoteQualiteService noteQualite) {
         this.receptionRepo = receptionRepo;
         this.ligneRepo = ligneRepo;
         this.jdbc = jdbc;
@@ -84,6 +86,7 @@ public class ReceptionService {
         this.politique = politique;
         this.histoEtat = histoEtat;
         this.immobilisation = immobilisation;
+        this.noteQualite = noteQualite;
     }
 
     // ------------------------------------------------------------------ DTO
@@ -284,6 +287,7 @@ public class ReceptionService {
         recalculerMontantEngage(r.getIdBc());
         majEtatBc(r.getIdBc(), (String) bc.get("etat"), su.getId(), r.getReference());
         histoEtat.tracer(TYPE_ENTITE, id, avant, Reception.ETAT_VALIDEE, su.getId(), null, null);
+        noteQualite.recalculer((Integer) bc.get("id_tiers")); // RG-RET-05
         return fiche(id);
     }
 
