@@ -264,17 +264,96 @@ class DemandeAchatCircuitTest {
         assertNotNull(cloturee.dateReceptionInterne());
     }
 
+    @Test
+    void confirmationReceptionInterneReserveeAuDemandeurEtNonRejouable() {
+        int[] depotEtEmpl = creerDepotAvecStockInitial(new BigDecimal("10"));
+        DemandeAchatFicheDto validee = daValideeDe(new BigDecimal("4"), depotEtEmpl[0]);
+        SessionUser magasinier = su("support");
+        magasinier.setRoles(List.of("Magasinier"));
+        service.servirLigneSurStock(validee.id(), validee.lignes().get(0).id(),
+                new DemandeAchatService.ServirStockRequest(depotEtEmpl[1], new BigDecimal("4"), true, null), magasinier);
+
+        // RG-DA-07 : seul le demandeur confirme
+        assertThrows(AccesRefuseException.class, () -> service.confirmerReceptionInterne(validee.id(), su("dsi")));
+        assertEquals("CLOTUREE", service.confirmerReceptionInterne(validee.id(), su("manager.dev")).etat());
+        // 2e confirmation → 409
+        assertThrows(IllegalStateException.class, () -> service.confirmerReceptionInterne(validee.id(), su("manager.dev")));
+
+        // Chaque changement d'état est aussi tracé dans histo_etat (règle d'or 11)
+        Integer traces = jdbc.queryForObject(
+                "SELECT count(*) FROM histo_etat WHERE type_entite = 'DEMANDE_ACHAT' AND id_entite = ? AND etat_apres = 'CLOTUREE'",
+                Integer.class, validee.id());
+        assertEquals(1, traces);
+    }
+
+    @Test
+    void autoConfirmationApresDelaiClotureLaDa() {
+        int[] depotEtEmpl = creerDepotAvecStockInitial(new BigDecimal("10"));
+        DemandeAchatFicheDto validee = daValideeDe(new BigDecimal("3"), depotEtEmpl[0]);
+        SessionUser acheteur = su("dev.senior");
+        acheteur.setRoles(List.of("Acheteur"));
+        service.servirLigneSurStock(validee.id(), validee.lignes().get(0).id(),
+                new DemandeAchatService.ServirStockRequest(depotEtEmpl[1], new BigDecimal("3"), true, null), acheteur);
+        jdbc.update("UPDATE demande_achat SET date_servie_stock = now() - interval '4 days' WHERE id = ?", validee.id());
+
+        assertTrue(service.confirmerReceptionsInternesEchues(3) >= 1);
+        assertEquals("CLOTUREE", service.fiche(validee.id(), su("manager.dev")).etat());
+    }
+
+    @Test
+    void stockPrisDansUnAutreDepotPasseParUnTransfertPuisUneSortieInterne() {
+        int[] depotCible = creerDepotAvecStockInitial(BigDecimal.ZERO, "C");
+        int[] depotSource = creerDepotAvecStockInitial(new BigDecimal("12"), "S");
+        DemandeAchatFicheDto validee = daValideeDe(new BigDecimal("20"), depotCible[0]);
+        Integer idLigne = validee.lignes().get(0).id();
+
+        // Stock temps réel : 12 tous dépôts, 0 dans le dépôt cible, 12 servables
+        DemandeAchatService.StockLigneDto stock = service.stockTempsReel(validee.id(), su("manager.dev")).get(0);
+        assertEquals(0, new BigDecimal("12").compareTo(stock.netDisponible()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(stock.netDepotCible()));
+        assertEquals(0, new BigDecimal("12").compareTo(stock.qteServableMax()));
+
+        SessionUser acheteur = su("dev.senior");
+        acheteur.setRoles(List.of("Acheteur"));
+        DemandeAchatFicheDto apres = service.servirLigneSurStock(validee.id(), idLigne,
+                new DemandeAchatService.ServirStockRequest(depotSource[1], new BigDecimal("12"), true, null), acheteur);
+        assertEquals("A_ACHETER", apres.lignes().get(0).etat());
+        assertEquals(0, new BigDecimal("8").compareTo(apres.lignes().get(0).qteAAcheter()));
+
+        List<String> types = jdbc.queryForList(
+                "SELECT type FROM mouvement_stock WHERE type_origine = 'DEMANDE_ACHAT' AND id_origine = ? ORDER BY id",
+                String.class, idLigne);
+        assertEquals(List.of("TRANSFERT", "SORTIE_INTERNE"), types);
+        assertEquals(0, BigDecimal.ZERO.compareTo(stockService.getStockNetDisponible(idArticle, depotSource[0]).netDisponible()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(stockService.getStockNetDisponible(idArticle, depotCible[0]).netDisponible()));
+    }
+
+    private DemandeAchatFicheDto daValideeDe(BigDecimal qte, int idDepot) {
+        DemandeAchatRequest req = new DemandeAchatRequest("HORS_MATIERE_PREMIERE", UNITE_DEV, idDepot,
+                LocalDate.now().plusDays(5), "Besoin test",
+                List.of(new DemandeAchatRequest.LigneRequest(idArticle, null, qte, null, null)));
+        DemandeAchatFicheDto brouillon = service.creerBrouillon(req, su("manager.dev"));
+        service.soumettre(brouillon.id(), su("manager.dev"));
+        return service.validerN1(brouillon.id(), "OK", su("dsi"));
+    }
+
     private int[] creerDepotAvecStockInitial(BigDecimal qte) {
+        return creerDepotAvecStockInitial(qte, "");
+    }
+
+    private int[] creerDepotAvecStockInitial(BigDecimal qte, String variante) {
+        String code = suffixe + variante;
         int idEntite = jdbc.queryForObject("INSERT INTO entite_legale (code, libelle) VALUES (?, 'EL DA') RETURNING id",
-                Integer.class, "EL-" + suffixe);
+                Integer.class, "EL-" + code);
         int idSite = jdbc.queryForObject("INSERT INTO site (id_entite_legale, code, libelle) VALUES (?, ?, 'Site DA') RETURNING id",
-                Integer.class, idEntite, "ST-" + suffixe);
+                Integer.class, idEntite, "ST-" + code);
         int idDepot = jdbc.queryForObject("INSERT INTO depot (id_site, code, libelle) VALUES (?, ?, 'Dépôt DA') RETURNING id",
-                Integer.class, idSite, "DP-" + suffixe);
+                Integer.class, idSite, "DP-" + code);
         int idDispo = jdbc.queryForObject(
                 "INSERT INTO emplacement (id_depot, code, libelle, type) VALUES (?, 'DISP', 'Disponible', 'DISPONIBLE') RETURNING id",
                 Integer.class, idDepot);
         jdbc.update("INSERT INTO emplacement (id_depot, code, libelle, type) VALUES (?, 'QUAR', 'Quarantaine', 'QUARANTAINE')", idDepot);
+        if (qte.signum() == 0) return new int[]{idDepot, idDispo};
         int idAdmin = userRepo.findByLogin("admin").orElseThrow().getId();
         stockService.enregistrerEntree(new StockService.EntreeStockCmd(
                 "ENTREE_INITIALE", idArticle, idDispo, null, qte, new BigDecimal("5000.00"),

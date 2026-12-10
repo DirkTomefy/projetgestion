@@ -52,6 +52,7 @@ public record DemandeAchatFicheDto(
             BigDecimal stockPhysiqueDisponible,
             BigDecimal stockReserve,
             BigDecimal stockNetDisponible,
+            BigDecimal stockNetDepotCible,
             boolean peutAnnuler,
             boolean peutServirStock
     ) {}
