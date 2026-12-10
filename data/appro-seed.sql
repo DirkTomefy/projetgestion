@@ -10,7 +10,7 @@
 --     adresses en @demo.test (domaine réservé : aucun email ne peut partir vers une vraie boîte) ;
 --   * politique : poste_daf = 2, poste_dg = 1 ;
 --   * référentiels : entité, site, dépôt central (DISP + QUAR), familles, unités (1 CARTON = 12 UNITE),
---     articles, fournisseurs A / B / C du fil rouge avec leur RIB et leurs tarifs sur la matière première ;
+--     produits, services et immobilisation (type_article explicite), fournisseurs A / B / C du fil rouge avec leur RIB et leurs tarifs sur la matière première ;
 --   * budgets APPROVISIONNEMENT 2026 et 2027 : 5 000 000 Ar sur DEP-PROD, 2 000 000 Ar sur DEP-DEV ;
 --   * engagement de reprise : un BC ENVOYE de 3 200 000 Ar HT sur DEP-PROD pour chaque exercice
 --     (disponible Production = 1 800 000 Ar, étape 6 de la démo, quelle que soit l'année de la date souhaitée) ;
@@ -158,7 +158,8 @@ ON CONFLICT (id_depot, code) DO NOTHING;
 
 -- ------------------------------------------------------------------ 5. Référentiel articles
 INSERT INTO unite_mesure (code, libelle) VALUES
-    ('UNITE', 'Unite'), ('CARTON', 'Carton de 12'), ('KG', 'Kilogramme')
+    ('UNITE', 'Unite'), ('CARTON', 'Carton de 12'), ('KG', 'Kilogramme'),
+    ('HEURE', 'Heure'), ('FORFAIT', 'Forfait')
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO famille_article (code, libelle, arbitrage_dg_obligatoire) VALUES
@@ -168,18 +169,23 @@ INSERT INTO famille_article (code, libelle, arbitrage_dg_obligatoire) VALUES
     ('SERVICES', 'Prestations de service', false)
 ON CONFLICT (code) DO NOTHING;
 
-WITH articles(sku, libelle, famille, categorie, unite, stockable) AS (VALUES
+-- type_article : PRODUIT (catégorie d'usage), SERVICE ou IMMOBILISATION (catégorie égale au type).
+-- Un service n'est jamais stocké ; il se compte à l'heure ou au forfait.
+WITH articles(sku, libelle, famille, type_article, categorie, unite, stockable) AS (VALUES
     -- Étape 1 démo : DA hors MP de 20 unités, 12 servies sur stock
-    ('FOU-CLAV-001', 'Clavier USB AZERTY',               'FOURN-BUREAU', 'FOURNITURE',       'UNITE', true),
+    ('FOU-CLAV-001', 'Clavier USB AZERTY',               'FOURN-BUREAU', 'PRODUIT',        'FOURNITURE',       'UNITE',   true),
     -- Étape 4 démo : matière première de 100 unités, stock 0
-    ('MP-COMP-001',  'Composant electronique CE-100',    'MATIERES',     'MATIERE_PREMIERE', 'UNITE', true),
+    ('MP-COMP-001',  'Composant electronique CE-100',    'MATIERES',     'PRODUIT',        'MATIERE_PREMIERE', 'UNITE',   true),
     -- Matière première de l'engagement de reprise
-    ('MP-FIL-002',   'Bobine de fil de cuivre 2 mm',     'MATIERES',     'MATIERE_PREMIERE', 'UNITE', true),
-    ('IMM-PC-001',   'Ordinateur portable 15 pouces',    'INFORMATIQUE', 'IMMOBILISATION',   'UNITE', true),
-    ('SRV-MAINT-01', 'Maintenance preventive machines',  'SERVICES',     'SERVICE',          'UNITE', false)
+    ('MP-FIL-002',   'Bobine de fil de cuivre 2 mm',     'MATIERES',     'PRODUIT',        'MATIERE_PREMIERE', 'UNITE',   true),
+    ('IMM-PC-001',   'Ordinateur portable 15 pouces',    'INFORMATIQUE', 'IMMOBILISATION', 'IMMOBILISATION',   'UNITE',   true),
+    -- Services (Référentiels achats → Services) : DA hors matière première uniquement
+    ('SRV-MAINT-01', 'Maintenance preventive machines',  'SERVICES',     'SERVICE',        'SERVICE',          'UNITE',   false),
+    ('SRV-TRANS-01', 'Transport de marchandises',        'SERVICES',     'SERVICE',        'SERVICE',          'FORFAIT', false),
+    ('SRV-NETT-01',  'Nettoyage des locaux',             'SERVICES',     'SERVICE',        'SERVICE',          'HEURE',   false)
 )
-INSERT INTO article (sku, libelle, id_famille, categorie, id_unite_base, taux_tva, est_stockable)
-SELECT a.sku, a.libelle, f.id, a.categorie, u.id, 20.00, a.stockable
+INSERT INTO article (sku, libelle, id_famille, type_article, categorie, id_unite_base, taux_tva, est_stockable)
+SELECT a.sku, a.libelle, f.id, a.type_article, a.categorie, u.id, 20.00, a.stockable
 FROM articles a
 JOIN famille_article f ON f.code = a.famille
 JOIN unite_mesure u ON u.code = a.unite
@@ -205,9 +211,11 @@ INSERT INTO tiers (code, type, raison_sociale, adresse, email, telephone, delai_
 ON CONFLICT (code) DO NOTHING;
 
 -- RIB saisis par la Finance (RG-REF-A05) ; numéros fictifs
-INSERT INTO coordonnees_bancaires_tiers (id_tiers, banque, agence, titulaire, iban, date_debut, actif, id_user_saisie)
+-- date_saisie = date de début : sinon la garde anti-fraude RIB / paiement (RG-DRT-A02, 30 jours) empêcherait
+-- finance.daf de payer A, B ou C pendant un mois après le chargement du seed.
+INSERT INTO coordonnees_bancaires_tiers (id_tiers, banque, agence, titulaire, iban, date_debut, actif, id_user_saisie, date_saisie)
 SELECT t.id, r.banque, r.agence, t.raison_sociale, r.iban, DATE '2026-01-02', true,
-       (SELECT id FROM "user" WHERE login = 'finance.daf')
+       (SELECT id FROM "user" WHERE login = 'finance.daf'), TIMESTAMP '2026-01-02 09:00'
 FROM (VALUES
     ('FRS-A', 'Banque Demo 1', 'Analakely', 'MG46 0000 1000 0100 0000 0000 001'),
     ('FRS-B', 'Banque Demo 2', 'Toamasina', 'MG46 0000 2000 0200 0000 0000 002'),
@@ -384,32 +392,32 @@ BEGIN
                    JOIN affectation ad ON ad.id_poste = pm.id_superieur_direct AND ad.date_fin IS NULL
                    JOIN "user" d ON d.id_employe = ad.id_employe AND d.login = 'dsi'
                    WHERE m.login = 'manager.dev') THEN
-        manque := manque || 'N+1 de manager.dev = dsi';
+        manque := manque || 'N+1 de manager.dev = dsi'::text;
     END IF;
     -- Étapes 6 et 7 : poste_daf et poste_dg occupés par finance.daf et dg (RG-DRT-A03)
     IF NOT EXISTS (SELECT 1 FROM politique_appro pa JOIN affectation a ON a.id_poste = pa.valeur::int AND a.date_fin IS NULL
                    JOIN "user" u ON u.id_employe = a.id_employe AND u.login = 'finance.daf' WHERE pa.cle = 'poste_daf') THEN
-        manque := manque || 'poste_daf occupé par finance.daf';
+        manque := manque || 'poste_daf occupé par finance.daf'::text;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM politique_appro pa JOIN affectation a ON a.id_poste = pa.valeur::int AND a.date_fin IS NULL
                    JOIN "user" u ON u.id_employe = a.id_employe AND u.login = 'dg' WHERE pa.cle = 'poste_dg') THEN
-        manque := manque || 'poste_dg occupé par dg';
+        manque := manque || 'poste_dg occupé par dg'::text;
     END IF;
     -- Étape 3 : 12 claviers disponibles ; étape 4 : matière première à 0 (état initial, avant la démo)
     IF NOT v_demo THEN
     SELECT COALESCE(SUM(s.quantite - s.qte_reservee), 0) INTO v_n FROM stock_solde s
     JOIN article a ON a.id = s.id_article JOIN emplacement e ON e.id = s.id_emplacement
     WHERE a.sku = 'FOU-CLAV-001' AND e.type = 'DISPONIBLE';
-    IF v_n <> 12 THEN manque := manque || ('stock clavier = 12 (trouvé ' || v_n || ')'); END IF;
+    IF v_n <> 12 THEN manque := manque || ('stock clavier = 12 (trouvé ' || v_n || ')')::text; END IF;
     SELECT COALESCE(SUM(s.quantite), 0) INTO v_n FROM stock_solde s JOIN article a ON a.id = s.id_article
     WHERE a.sku = 'MP-COMP-001';
-    IF v_n <> 0 THEN manque := manque || ('stock MP-COMP-001 = 0 (trouvé ' || v_n || ')'); END IF;
+    IF v_n <> 0 THEN manque := manque || ('stock MP-COMP-001 = 0 (trouvé ' || v_n || ')')::text; END IF;
     END IF;
     -- Étape 5 : trois fournisseurs actifs avec leur tarif
     SELECT count(DISTINCT t.id) INTO v_n FROM tiers t JOIN tarif_fournisseur f ON f.id_tiers = t.id
     JOIN article a ON a.id = f.id_article AND a.sku = 'MP-COMP-001'
     WHERE t.code IN ('FRS-A', 'FRS-B', 'FRS-C') AND t.statut = 'ACTIF';
-    IF v_n < 3 THEN manque := manque || ('3 fournisseurs actifs tarifés (trouvé ' || v_n || ')'); END IF;
+    IF v_n < 3 THEN manque := manque || ('3 fournisseurs actifs tarifés (trouvé ' || v_n || ')')::text; END IF;
     -- Étape 6 : disponible Production = 1 800 000 Ar sur chaque exercice (état initial, avant la démo)
     IF NOT v_demo THEN
     FOR v_n IN SELECT b.montant - COALESCE((SELECT SUM(bc.montant_engage_ht) FROM bon_commande bc
@@ -418,18 +426,24 @@ BEGIN
                FROM budget_unite b JOIN unite_orga u ON u.id = b.id_unite_orga
                WHERE u.code = 'DEP-PROD' AND b.nature = 'APPROVISIONNEMENT' AND b.statut = 'VALIDE' AND b.exercice IN (2026, 2027)
     LOOP
-        IF v_n <> 1800000 THEN manque := manque || ('disponible DEP-PROD = 1 800 000 (trouvé ' || v_n || ')'); END IF;
+        IF v_n <> 1800000 THEN manque := manque || ('disponible DEP-PROD = 1 800 000 (trouvé ' || v_n || ')')::text; END IF;
     END LOOP;
     END IF;
+    -- Catalogue séparé : produits, services et immobilisation bien typés (pages Produits / Services / Immobilisations)
+    SELECT count(*) INTO v_n FROM article
+    WHERE (sku IN ('FOU-CLAV-001', 'MP-COMP-001', 'MP-FIL-002') AND type_article = 'PRODUIT')
+       OR (sku IN ('SRV-MAINT-01', 'SRV-TRANS-01', 'SRV-NETT-01') AND type_article = 'SERVICE' AND NOT est_stockable)
+       OR (sku = 'IMM-PC-001' AND type_article = 'IMMOBILISATION');
+    IF v_n <> 7 THEN manque := manque || ('7 articles de démo correctement typés (trouvé ' || v_n || ')')::text; END IF;
     -- Étapes 9 et 10 : dépôt central avec emplacements DISPONIBLE et QUARANTAINE actifs
     IF (SELECT count(DISTINCT e.type) FROM emplacement e JOIN depot d ON d.id = e.id_depot
         WHERE d.code = 'DEP-CENTRAL' AND e.actif AND e.type IN ('DISPONIBLE', 'QUARANTAINE')) < 2 THEN
-        manque := manque || 'DEP-CENTRAL avec DISPONIBLE et QUARANTAINE';
+        manque := manque || 'DEP-CENTRAL avec DISPONIBLE et QUARANTAINE'::text;
     END IF;
     -- Avant la démo, les compteurs officiels sont libres : elle produit DA-2026-0001, CF-2026-0001 et BC-2026-0001
     IF NOT v_demo AND EXISTS (SELECT 1 FROM compteur_reference
                               WHERE annee = 2026 AND prefixe IN ('DA', 'CF', 'BC') AND dernier_numero > 0) THEN
-        manque := manque || 'compteurs DA/CF/BC 2026 non consommés';
+        manque := manque || 'compteurs DA/CF/BC 2026 non consommés'::text;
     END IF;
 
     IF array_length(manque, 1) > 0 THEN

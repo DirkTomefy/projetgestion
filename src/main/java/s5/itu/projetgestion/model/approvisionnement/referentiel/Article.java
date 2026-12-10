@@ -24,6 +24,10 @@ public class Article {
     @Column(name = "id_famille", nullable = false)
     private Integer idFamille;
 
+    /** PRODUIT | SERVICE | IMMOBILISATION : nature de l'article, distincte de sa catégorie d'usage. */
+    @Column(name = "type_article", nullable = false, length = 20)
+    private String typeArticle = "PRODUIT";
+
     @Column(nullable = false, length = 30)
     private String categorie;
 
@@ -58,6 +62,8 @@ public class Article {
     public void setDescription(String description) { this.description = description; }
     public Integer getIdFamille() { return idFamille; }
     public void setIdFamille(Integer idFamille) { this.idFamille = idFamille; }
+    public String getTypeArticle() { return typeArticle; }
+    public void setTypeArticle(String typeArticle) { this.typeArticle = typeArticle; }
     public String getCategorie() { return categorie; }
     public void setCategorie(String categorie) { this.categorie = categorie; }
     public Integer getIdUniteBase() { return idUniteBase; }

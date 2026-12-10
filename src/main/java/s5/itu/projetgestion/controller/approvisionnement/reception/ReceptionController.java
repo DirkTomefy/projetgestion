@@ -40,14 +40,23 @@ public class ReceptionController {
 
     @GetMapping("/{id:\\d+}")
     public ReceptionFicheDto fiche(@PathVariable Integer id, HttpSession session) {
-        return service.fiche(id, Acces.exiger(session, ROLES_LECTURE));
+        var su = Acces.connecte(session);
+        // Hors service Appro : le demandeur lit le service fait de ses propres demandes
+        return Acces.aRole(su, ROLES_LECTURE) ? service.fiche(id, su) : service.ficheDemandeur(id, su);
+    }
+
+    /** Services de mes demandes à constater (« service fait » attesté par le demandeur). */
+    @GetMapping("/services-a-attester")
+    public java.util.List<ServiceAAttesterDto> servicesAAttester(@RequestParam(required = false) Integer idDa,
+                                                                 HttpSession session) {
+        return service.servicesAAttester(idDa, Acces.connecte(session));
     }
 
     /** Lignes du BC avec leur reliquat, pour préremplir le formulaire de réception. */
     @GetMapping("/bc/{idBc:\\d+}/preparation")
     public PreparationDto preparation(@PathVariable Integer idBc, HttpSession session) {
-        Acces.exiger(session, ROLES_LECTURE);
-        return service.preparation(idBc);
+        var su = Acces.connecte(session);
+        return Acces.aRole(su, ROLES_LECTURE) ? service.preparation(idBc) : service.preparationDemandeur(idBc, su);
     }
 
     @PostMapping

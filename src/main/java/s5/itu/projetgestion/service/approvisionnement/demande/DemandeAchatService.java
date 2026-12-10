@@ -277,7 +277,7 @@ public class DemandeAchatService implements DemandeAchatPort {
         });
 
         List<FormulaireDaOptionsDto.ArticleOption> articles = jdbc.query("""
-                SELECT a.id, a.sku, a.libelle, a.categorie, a.id_unite_base,
+                SELECT a.id, a.sku, a.libelle, a.type_article, a.categorie, a.id_unite_base,
                        u.code AS unite_code, u.libelle AS unite_libelle
                 FROM article a
                 JOIN unite_mesure u ON u.id = a.id_unite_base
@@ -301,6 +301,7 @@ public class DemandeAchatService implements DemandeAchatPort {
                     idArt,
                     rs.getString("sku"),
                     rs.getString("libelle"),
+                    rs.getString("type_article"),
                     rs.getString("categorie"),
                     idUniteBase,
                     uCode,
@@ -344,7 +345,7 @@ public class DemandeAchatService implements DemandeAchatPort {
         da = daRepo.save(da);
 
         if (req.lignes() != null && !req.lignes().isEmpty()) {
-            enregistrerLignes(da.getId(), req.lignes());
+            enregistrerLignes(da.getId(), nature, req.lignes());
         }
 
         historiser(da.getId(), null, null, DemandeAchat.ETAT_BROUILLON, "CREATION",
@@ -379,7 +380,7 @@ public class DemandeAchatService implements DemandeAchatPort {
         ligneRepo.deleteByIdDa(da.getId());
         ligneRepo.flush();
         if (req.lignes() != null && !req.lignes().isEmpty()) {
-            enregistrerLignes(da.getId(), req.lignes());
+            enregistrerLignes(da.getId(), nature, req.lignes());
         }
 
         historiser(da.getId(), null, DemandeAchat.ETAT_BROUILLON, DemandeAchat.ETAT_BROUILLON, "MODIFICATION",
@@ -422,6 +423,7 @@ public class DemandeAchatService implements DemandeAchatPort {
             if (art == null || !art.actif()) {
                 throw new IllegalArgumentException("L'article #" + l.getIdArticle() + " est introuvable ou inactif.");
             }
+            exigerArticleCompatibleNature(art, da.getNature());
         }
 
         String lien = "/appro/demandes/" + da.getId();
@@ -1428,7 +1430,15 @@ public class DemandeAchatService implements DemandeAchatPort {
         );
     }
 
-    private void enregistrerLignes(Integer idDa, List<DemandeAchatRequest.LigneRequest> reqLignes) {
+    /** Une DA Matière première n'achète que des biens : un service passe par une DA hors matière première. */
+    private static void exigerArticleCompatibleNature(ReferentielLookupPort.ArticleInfoDto art, String nature) {
+        if (art.estService() && DemandeAchat.NATURE_MATIERE_PREMIERE.equals(nature)) {
+            throw new IllegalArgumentException("Le service " + art.sku() + " ne peut pas figurer dans une demande "
+                    + "Matière première : faites une demande hors matière première.");
+        }
+    }
+
+    private void enregistrerLignes(Integer idDa, String nature, List<DemandeAchatRequest.LigneRequest> reqLignes) {
         LocalDate aujourdHui = LocalDate.now();
         List<DemandeAchatLigne> aSauver = new ArrayList<>();
         for (DemandeAchatRequest.LigneRequest lr : reqLignes) {
@@ -1439,6 +1449,7 @@ public class DemandeAchatService implements DemandeAchatPort {
             if (art == null || !art.actif()) {
                 throw new IllegalArgumentException("Article introuvable ou inactif : #" + lr.idArticle());
             }
+            exigerArticleCompatibleNature(art, nature);
             if (lr.qteDemandee() == null || lr.qteDemandee().compareTo(BigDecimal.ZERO) <= 0) {
                 throw new IllegalArgumentException("La quantité demandée doit être strictement positive.");
             }
@@ -1783,7 +1794,7 @@ public class DemandeAchatService implements DemandeAchatPort {
         }
         List<ReferentielLookupPort.ArticleInfoDto> rows = jdbc.query("""
                 SELECT id, sku, libelle, categorie, id_unite_base, taux_tva, valorisation,
-                       tracabilite, est_stockable, actif
+                       tracabilite, est_stockable, actif, type_article
                 FROM article WHERE id = ?
                 """, (rs, i) -> new ReferentielLookupPort.ArticleInfoDto(
                 rs.getInt("id"),
@@ -1795,7 +1806,8 @@ public class DemandeAchatService implements DemandeAchatPort {
                 rs.getString("valorisation"),
                 rs.getString("tracabilite"),
                 rs.getBoolean("est_stockable"),
-                rs.getBoolean("actif")
+                rs.getBoolean("actif"),
+                rs.getString("type_article")
         ), idArticle);
         return rows.isEmpty() ? null : rows.get(0);
     }

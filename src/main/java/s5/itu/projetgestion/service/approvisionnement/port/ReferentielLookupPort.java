@@ -35,8 +35,11 @@ public interface ReferentielLookupPort {
             String valorisation,
             String tracabilite,
             boolean estStockable,
-            boolean actif
-    ) {}
+            boolean actif,
+            String typeArticle
+    ) {
+        public boolean estService() { return "SERVICE".equals(typeArticle); }
+    }
 
     record EmplacementInfoDto(
             Integer id,

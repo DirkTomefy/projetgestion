@@ -185,6 +185,31 @@ public class FournisseurReferentielService {
 
     // --- Coordonnées bancaires (RIB) ---
 
+    /** RIB tel que lu par un rôle autre que Finance : IBAN masqué (seule la Finance, qui paie, voit le numéro complet). */
+    public record RibDto(Integer id, Integer idTiers, String banque, String agence, String titulaire, String iban,
+                         boolean ibanMasque, java.time.LocalDate dateDebut, java.time.LocalDate dateFin, boolean actif,
+                         Integer idUserSaisie, java.time.LocalDateTime dateSaisie) {
+        static RibDto de(CoordonneesBancairesTiers r, boolean complet) {
+            return new RibDto(r.getId(), r.getIdTiers(), r.getBanque(), r.getAgence(), r.getTitulaire(),
+                    complet ? r.getIban() : masquerIban(r.getIban()), !complet, r.getDateDebut(), r.getDateFin(),
+                    r.isActif(), r.getIdUserSaisie(), r.getDateSaisie());
+        }
+    }
+
+    /** « MG46 0000 2000 0200 0000 0000 002 » → « MG46 •••• •••• 0002 » : pays + clé et 4 derniers caractères. */
+    public static String masquerIban(String iban) {
+        if (iban == null) return null;
+        String c = iban.replaceAll("\\s", "");
+        if (c.length() <= 8) return "•••• " + c.substring(Math.max(0, c.length() - 2));
+        return c.substring(0, 4) + " •••• •••• " + c.substring(c.length() - 4);
+    }
+
+    /** Lecture des RIB : numéro complet pour la Finance, masqué pour les autres lecteurs. */
+    @Transactional(readOnly = true)
+    public List<RibDto> listerRibs(Integer idTiers, boolean ibanComplet) {
+        return listerRibs(idTiers).stream().map(r -> RibDto.de(r, ibanComplet)).toList();
+    }
+
     @Transactional(readOnly = true)
     public List<CoordonneesBancairesTiers> listerRibs(Integer idTiers) {
         verifierTiersExiste(idTiers);

@@ -17,7 +17,8 @@ public class ArticleReferentielController {
 
     private static final String[] ROLES_LECTURE = {
             Acces.ADMIN, Acces.DG, Acces.RESPONSABLE_APPRO,
-            Acces.ACHETEUR, Acces.MAGASINIER, Acces.CONTROLEUR_QUALITE
+            Acces.ACHETEUR, Acces.MAGASINIER, Acces.CONTROLEUR_QUALITE,
+            Acces.FINANCE   // consultation seule du catalogue (produits, services, immobilisations)
     };
     private static final String[] ROLES_ECRITURE = {
             Acces.ADMIN, Acces.DG, Acces.RESPONSABLE_APPRO, Acces.ACHETEUR
@@ -90,6 +91,7 @@ public class ArticleReferentielController {
     @GetMapping("/articles")
     public ArticleReferentielService.PageResult<ArticleReferentielService.ArticleDto> rechercherArticles(
             @RequestParam(required = false) String q,
+            @RequestParam(required = false) String typeArticle,
             @RequestParam(required = false) String categorie,
             @RequestParam(required = false) Integer idFamille,
             @RequestParam(required = false) Boolean actif,
@@ -97,7 +99,7 @@ public class ArticleReferentielController {
             @RequestParam(defaultValue = "20") int taille,
             HttpSession session) {
         Acces.exiger(session, ROLES_LECTURE);
-        return service.rechercherArticles(q, categorie, idFamille, actif, page, taille);
+        return service.rechercherArticles(q, typeArticle, categorie, idFamille, actif, page, taille);
     }
 
     @GetMapping("/articles/{id}")
