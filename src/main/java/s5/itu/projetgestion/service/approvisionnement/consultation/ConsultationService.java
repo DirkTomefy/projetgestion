@@ -272,8 +272,17 @@ public class ConsultationService {
             List<ProformaDto> proformas,
             List<AvisFinance> avisFinances,
             List<DecisionArbitrage> decisions,
-            List<HistoEtatService.HistoEtatDto> historique
-    ) {}
+            List<HistoEtatService.HistoEtatDto> historique,
+            ArbitrageConsultationService.WorkflowDto workflow
+    ) {
+        /** Copie enrichie du workflow P3 (niveau d'arbitrage, avis courant, actions possibles pour l'utilisateur). */
+        public ConsultationDetailDto avecWorkflow(ArbitrageConsultationService.WorkflowDto w) {
+            return new ConsultationDetailDto(id, reference, objet, idUniteImputation, uniteImputation, exercice, natureBudget,
+                    idAcheteur, acheteur, mode, wPrix, wDelai, wPaiement, wQualite, derogation, motifDerogation,
+                    justificationDerogation, exigerArbitrageDg, seuilArbitrageDgAr, etat, minProformasRequis, dateCreation,
+                    version, lignes, proformas, avisFinances, decisions, historique, w);
+        }
+    }
 
     public record ComparaisonResponseDto(
             Integer idConsultation,
@@ -988,7 +997,8 @@ public class ConsultationService {
                 proformaDtos,
                 avisFinanceRepo.findByIdConsultationOrderByDateAvisDescIdDesc(c.getId()),
                 decisionRepo.findByIdConsultationOrderByDateDecisionDescIdDesc(c.getId()),
-                histoEtatService.lister(TYPE_ENTITE, c.getId())
+                histoEtatService.lister(TYPE_ENTITE, c.getId()),
+                null
         );
     }
 
